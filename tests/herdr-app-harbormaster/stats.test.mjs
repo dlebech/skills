@@ -464,3 +464,67 @@ test("steady: a machine with no rating yet passes through unsmoothed and seeds n
   const others = st.others([{ machine: "m2", pid: 1, cpu: 7, rssKb: 1234 }], snap(false, 0));
   assert.equal(others[0].rssKb, 1234);
 });
+
+// ---- cost (#98) ----
+import { costOfRun, costCell, weekOf } from "../../herdr-app/mods/harbormaster/statsdata.js";
+const M = (kind, model, input, output) => ({ kind, model, input, output, cache_read: 0, cache_write: 0 });
+const histRun = (models) => parseHistory(line({ run: "/r/c", tokens: { total: 2e6, input: 1e6, output: 1e6, cache_read: 0, cache_write: 0, ...(models ? { models } : {}) } }))[0];
+
+test("cost: history lines with models are priced by billing; older lines have none and do not throw", () => {
+  const r = histRun([M("claude", "claude-opus-5-5", 1e6, 1e6), M("agy", "claude-opus-5-5", 1e6, 0)]);
+  const c = costOfRun(r, {});
+  assert.ok(c.included > 0 && c.metered > 0);
+  assert.equal(costOfRun(r, { agy: "subscription" }).metered, null);
+  assert.equal(costOfRun(r, { claude: "metered" }).included, null);
+  assert.equal(costOfRun(histRun(null), {}), null);
+  assert.deepEqual(costCell(costOfRun(histRun(null), {})).text, "—");
+});
+
+test("cost: a live run's by_agent models are summed like history's", () => {
+  const live = { key: "k", dir: "/r/l", tokens: { total: 3, byAgent: [{ kind: "pi", models: [{ model: "claude-opus-5-5", input: 1e6, output: 0 }] }] } };
+  const s = summaryOf(live, null, null);
+  assert.equal(s.tokens.models[0].kind, "pi");
+  assert.ok(costOfRun(s, {}).metered > 0);
+});
+
+test("cost cell: metered, included, mixed, unknown", () => {
+  const m = costOfRun(histRun([M("pi", "claude-opus-5-5", 1e6, 0)]), {});
+  assert.match(costCell(m).text, /^≈ \$[\d.]+$/);
+  assert.equal(costCell(m).dim, false);
+  const i = costOfRun(histRun([M("claude", "claude-opus-5-5", 1e6, 0)]), {});
+  assert.match(costCell(i).text, /^≈ \$[\d.]+ included$/);
+  assert.equal(costCell(i).dim, true);
+  const x = costOfRun(histRun([M("pi", "claude-opus-5-5", 1e6, 0), M("claude", "claude-opus-5-5", 1e6, 0)]), {});
+  assert.match(costCell(x).text, /^≈ \$[\d.]+$/);
+  assert.match(costCell(x).tip, /metered · .* included/);
+  assert.match(costCell(x).tip, /2026-12-01/);
+  const u = costOfRun(histRun([M("pi", "local/llama", 1e6, 0)]), {});
+  assert.equal(costCell(u).text, "—");
+  assert.equal(costCell(null).text, "—");
+});
+
+test("weekOf: metered and included sums, billing overrides move a run between them, old runs add nothing", () => {
+  const NOW = Date.parse("2026-11-18T12:00:00Z");
+  const at = new Date(NOW - 86400000).toISOString();
+  const a = { ...histRun([M("claude", "claude-opus-5-5", 1e6, 0), M("pi", "claude-opus-5-5", 1e6, 0)]), started: at };
+  const old = { ...histRun(null), started: at };
+  const w = weekOf([a, old], NOW);
+  assert.equal(w.runs, 2);
+  assert.ok(w.metered > 0 && w.included > 0);
+  const flipped = weekOf([a, old], NOW, 7, { claude: "metered" });
+  assert.equal(flipped.included, null);
+  assert.ok(Math.abs(flipped.metered - (w.metered + w.included)) < 1e-9);
+  assert.equal(weekOf([old], NOW).metered, null);
+});
+
+test("setBilling writes only harbormaster.billing and drops a choice equal to the default", async () => {
+  const { setBilling, billingOverrides } = await import("../../herdr-app/mods/harbormaster/tracking.js");
+  const { shared, resetShared } = await import("herdr");
+  resetShared();
+  setBilling("claude", "metered");
+  setBilling("agy", "subscription");
+  assert.deepEqual(billingOverrides(), { claude: "metered", agy: "subscription" });
+  setBilling("claude", "subscription"); // the default again
+  assert.deepEqual(shared("harbormaster.billing"), { agy: "subscription" });
+  resetShared();
+});

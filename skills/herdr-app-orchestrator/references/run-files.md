@@ -561,7 +561,8 @@ known is `null`:
  "tasks": [{"id": "t1", "total": 900, "categories": {}, "cpu_s": 120.5, "peak_rss_mb": 800.0}],
  "agents": [{"name": "impl-x-t1", "role": "impl", "task": "t1", "kind": "claude", "total": 900, "categories": {},
              "cpu_s": 120.5, "peak_rss_mb": 800.0, "avg_rss_mb": 500.0}],
- "tokens": {"total": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0},
+ "tokens": {"total": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+            "models": [{"kind": "claude", "model": "claude-opus-5-5", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0}]},
  "resources": {"cpu_s": 0, "peak_rss_mb": 0, "avg_rss_mb": 0, "estimated": false, "programs": {"test runner": {"cpu_s": 0, "peak_rss_mb": 0}}},
  "recorded": "<ISO>"}
 ```
@@ -576,6 +577,9 @@ known is `null`:
   delete finds the first closing's line and writes nothing.
 - A closed run already closed when Harbormaster started is written at most one a minute per machine, one
   timing read at a time; one whose logs cannot be read is written without timing on its second failure.
+- `tokens.models` (from 2026-12-01) is the run's token split for cost estimates: its agents' `models` from
+  `status.json` `tokens.by_agent` summed by (agent `kind`, `model`), so Harbormaster can price a closed run
+  at display time. It is absent when no agent recorded models (older runs), and such lines have no cost.
 - Agents are matched between timing (worktree names, labels like `impl-x-t1`) and resources (terminal names)
   by label or name; the orchestrator is the terminal with no parent. A task's `cpu_s` is its agents' sum and
   its `peak_rss_mb` the largest of theirs.

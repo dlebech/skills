@@ -328,11 +328,24 @@ did each run cost. Numbers are right-aligned in fixed columns so they line up; d
   branch, machine and tasks done of planned, counted as the run's card counts them), wall time, a bar of where it went (working time only, as wide as its share
   of the wall time, with working, done and idle time on hover; "no time data yet" when its session was not read), its tokens fresh-first like the
   card, short ("3.1M +92M": fresh tokens, that is input, output and cache writes, then the cache reads;
-  the full breakdown on hover), its CPU time and memory peak (all its agents together). Every open run comes first (a resumed one too, whatever its start), then the 5 newest others; **+ N older runs** lists the rest of the past runs. Click a run for
+  the full breakdown on hover), its **cost**, its CPU time and memory peak (all its agents together). Every open run comes first (a resumed one too, whatever its start), then the 5 newest others; **+ N older runs** lists the rest of the past runs. Click a run for
   the categories with shares, the effort (all agents' time, more than the wall time as they work in
   parallel), CPU by program, and its tasks: each with its effort by category, CPU and memory peak; click
   a task for its agents, each with its role, time, CPU and peak. An agent's CPU includes the commands it
   started with `hc run`; its memory peak is its largest terminal's. A task's peak is its largest agent's.
+
+**Cost.** The runs table has a cost column next to tokens, an estimate from the per-model token split
+(`tokens.models` in a history line, the agents' `models` in a live run's `status.json`) priced by the table in
+`prices.js`: `≈ $2.50` when the run has metered agents (a run with both shows the metered figure, and both on
+hover); a run whose agents are all on a subscription shows what the API would charge, dim, as `≈ $6.40
+included`; `—` for an older run (its history line has no models) or models with no known price. A run's detail
+(click its row) adds a `Cost:` line with both figures. Above the table, **Last 7 days** gives the metered and included
+totals of the runs in the Bridge's This week window (the Bridge's block itself stays as it is), and the
+**Billing** line says how each agent kind is billed: `Billing: agy metered · claude included · pi metered ·
+prices checked 2026-12-01`. Click a kind to flip it between metered and subscription: the choice is saved in
+shared state (`harbormaster.billing`, only that key; a kind set back to its default is removed) and every
+figure follows it. Defaults: `claude` and `copilot` included, every other kind metered. Hovers say the figure
+is an estimate at base-tier API prices from a table checked on the date shown.
 
 Timing is read in the background, one run at a time: an open run's at most every 90 seconds (open runs
 already read come first, so a first read of another run does not hold them up), a parked or closed run's

@@ -10,6 +10,7 @@ import { resourcesOf, chunks } from "./resources.js";
 import { attributeResources, taskResources } from "./attribute.js";
 // A cycle with data.js (it writes the history), safe: only called, never read at load.
 import { recordedCounts } from "./data.js";
+import { sumModels } from "./prices.js";
 
 const HISTORY_TIMEOUT = 20000;
 
@@ -45,6 +46,11 @@ export function buildLine(run, timing, resources, closedMs, now = Date.now()) {
     : t && Number(t.total) > 0
       ? { total: Number(t.total), input: Number(t.input) || 0, output: Number(t.output) || 0, cache_read: Number(t.cache_read) || 0, cache_write: Number(t.cache_write) || 0 }
       : null;
+  // The per-model split for cost estimates (each with its agent kind); absent when no agent recorded models.
+  if (tokens) {
+    const models = sumModels(run.tokens && Number(run.tokens.total) > 0 ? run.tokens.byAgent : t?.by_agent);
+    if (models) tokens.models = models;
+  }
   return {
     v: 1,
     run: run.dir, folder: run.folder ?? null, branch: run.branch ?? null, type: run.type ?? null,

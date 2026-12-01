@@ -169,6 +169,36 @@ export function runCost(byAgent, overrides) {
   return out;
 }
 
+// The run's models summed by (kind, model), [{kind, model, input, output, cache_read, cache_write}], from
+// agents that carry models (by_agent entries, snake_case or camelCase counts); null when none does (an older
+// status.json), so "no cost known" stays apart from "no tokens".
+export function sumModels(byAgent) {
+  const by = new Map();
+  let any = false;
+  for (const a of Array.isArray(byAgent) ? byAgent : []) {
+    if (!Array.isArray(a && a.models)) continue;
+    any = true;
+    for (const m of a.models) {
+      const kind = (a.kind ?? m.kind) || null, model = m.model || null;
+      const key = `${kind}\u0000${model}`;
+      const x = by.get(key) ?? { kind, model, input: 0, output: 0, cache_read: 0, cache_write: 0 };
+      x.input += n(m.input); x.output += n(m.output); x.cache_read += n(m.cache_read ?? m.cacheRead); x.cache_write += n(m.cache_write ?? m.cacheWrite);
+      by.set(key, x);
+    }
+  }
+  return any ? [...by.values()] : null;
+}
+
+// runCost for a flat list of per-kind models (a history line's tokens.models): {metered, included, unknown},
+// or null without models.
+export function modelsCost(models, overrides) {
+  if (!Array.isArray(models)) return null;
+  const kinds = new Map();
+  for (const m of models) kinds.set(m.kind ?? null, [...(kinds.get(m.kind ?? null) ?? []), m]);
+  const { metered, included, unknown } = runCost([...kinds].map(([kind, ms]) => ({ kind, models: ms })), overrides);
+  return { metered, included, unknown };
+}
+
 export function money(usd) {
   if (usd == null || Number.isNaN(Number(usd))) return "—";
   const v = Number(usd);
