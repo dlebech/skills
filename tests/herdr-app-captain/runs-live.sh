@@ -147,6 +147,7 @@ kind_for() { # kind_for <hc get json>: the kind init-run.sh records for a termin
 }
 check "antigravity is kind agy" "$(kind_for '{"state":"live","status":{"app":"antigravity"}}')" agy
 check "foreground agy is kind agy" "$(kind_for '{"state":"live","foreground":{"name":"agy"}}')" agy
+check "a suffixed antigravity app is kind agy" "$(kind_for '{"state":"live","status":{"app":"antigravity-cli"}}')" agy
 contains "records the start" "$started" "$(date -u +%Y-%m-%d)T"
 check "tab name, running" "$(tab_name "$tab")" "🐙 feature/x"
 

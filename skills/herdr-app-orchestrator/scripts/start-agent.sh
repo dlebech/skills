@@ -31,8 +31,9 @@
 #              (its rules are command(<prefix>), not Claude's syntax), ignore it
 #              (with one warning)
 #   --print-settings   claude and agy: print the --settings JSON and exit, starting
-#              nothing. agy's settings trust --cwd for the session, so a trust prompt
-#              (and its permanent entry in agy's settings.json) does not come up.
+#              nothing. With --shared, agy's settings trust --cwd for the session, so a trust
+#              prompt (and its permanent entry in agy's settings.json) does not come up.
+#              Without it (an orchestrator) agy's own trust prompt appears and is saved.
 #              agy merges --settings into the user's settings.json according to its
 #              binary (MergeCliSettings); not verified for nested `permissions`, so a
 #              user's own allow/ask/deny lists may not survive for the session
@@ -104,11 +105,17 @@ case $kind in
     prompt_arg=1 ;;
   agy)
     # --add-dir brings the shared folder into the workspace, so writing there needs no approval.
-    # --settings is for this session only; the user's own settings.json is never touched. The
-    # run's folder is trusted there instead of through a prompt whose answer agy saves for good
-    # (trustedWorkspaces would grow with every run). permissions.allow takes command(<prefix>).
-    abs_cwd=$(cd "$cwd" 2>/dev/null && pwd) || abs_cwd=$cwd
-    settings=$(jq -cn --arg cwd "$abs_cwd" '{trustedWorkspaces: [$cwd], permissions: {allow: ["command(hc send)"]}}')
+    # --settings is for this session only; the user's own settings.json is never touched.
+    # permissions.allow takes command(<prefix>).
+    settings=$(jq -cn '{permissions: {allow: ["command(hc send)"]}}')
+    # Only task agents (--shared) get their worktree trusted this way, instead of through a prompt
+    # whose answer agy saves for good (trustedWorkspaces would grow with every worktree). An
+    # orchestrator's folder is trusted the normal, saved way (trust outcome / --accept-trust), so
+    # a later revive (agy --resume, which passes no --settings) does not stop at the prompt again.
+    if [ -n "$shared" ]; then
+      abs_cwd=$(cd "$cwd" 2>/dev/null && pwd) || abs_cwd=$cwd
+      settings=$(jq -c --arg cwd "$abs_cwd" '{trustedWorkspaces: [$cwd]} + .' <<<"$settings")
+    fi
     [ -z "$print_settings" ] || { echo "$settings"; exit 0; }
     argv=("$bin" ${model:+--model "$model"} ${shared:+--add-dir "$shared"} --settings "$settings") ;;
   pi) argv=("$bin" ${model:+--model "$model"}) ;;

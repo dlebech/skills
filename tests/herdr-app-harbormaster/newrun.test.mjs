@@ -185,6 +185,12 @@ test("each agent runs the skill its own way, with agent= for any but Claude Code
   assert.equal(startArgs({ name: "n", cwd: "/r", taskFile: "/t", spaceId: "s", kind: "pi" })[5], "pi");
 });
 
+test("startArgs passes --accept-trust for agy only", () => {
+  const base = { name: "n", cwd: "/r", taskFile: "/t", spaceId: "s" };
+  assert.ok(startArgs({ ...base, kind: "agy" }).includes("--accept-trust"));
+  for (const kind of ["claude", "pi", "opencode"]) assert.ok(!startArgs({ ...base, kind }).includes("--accept-trust"), kind);
+});
+
 test("the agent and each agent's profile are remembered apart; a captain start touches neither", () => {
   let p = parsePrefs("{}");
   p = remember(p, { kind: "issue", profile: { ...DEFAULT_PROFILE, implementer: "opus" }, repo: "/r", agent: "claude" });

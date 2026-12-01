@@ -161,6 +161,14 @@ check "agy argv: --model m" "$(grep -A1 -x -e '--model' <<<"$argv" | tail -1)" "
 settings=$(grep -A1 -x -e '--settings' <<<"$argv" | tail -1)
 check "agy settings: trustedWorkspaces is the cwd" "$(jq -c .trustedWorkspaces <<<"$settings")" "[\"$tmp/repo\"]"
 check "agy settings: allows hc send" "$(jq -c .permissions.allow <<<"$settings")" '["command(hc send)"]'
-check "agy --print-settings matches" "$(bash "$start" --name a1 --cwd "$tmp/repo" --kind agy --task-file "$task_file" --print-settings)" "$settings"
+check "agy --print-settings matches" "$(bash "$start" --name a1 --cwd "$tmp/repo" --kind agy --task-file "$task_file" --shared /x --print-settings)" "$settings"
+
+# 8. Without --shared (an orchestrator): no trustedWorkspaces, so its folder's trust is answered and saved the normal way.
+setup_case idle t9
+run_start --kind agy
+settings=$(grep -A1 -x -e '--settings' "$tmp/state/run.argv" | tail -1)
+check "agy orchestrator: no trustedWorkspaces" "$(jq -c 'has("trustedWorkspaces")' <<<"$settings")" "false"
+check "agy orchestrator: still allows hc send" "$(jq -c .permissions.allow <<<"$settings")" '["command(hc send)"]'
+check "agy orchestrator: no --add-dir" "$(grep -c -x -e '--add-dir' "$tmp/state/run.argv")" "0"
 
 exit "$failed"

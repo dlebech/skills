@@ -111,9 +111,10 @@ def started(i):  # the transcript's first created_at in ms (the fraction can run
 rows = [r[0] for r in db.execute("select conversation_id from conversation_summaries where parent_conversation_id = '' "
                                  "and workspace_uris like ? order by last_modified_time desc", ('%"file://' + cwd + '"%',))]
 # The orchestrator's conversation, as tokens.sh finds it: the earliest that began at or after the terminal
-# (the folder is shared with other agy sessions, whose newer conversations must not win). With none, the newest.
-mine = sorted((t, i) for i in rows for t in [started(i)] if t is not None and created and t >= created - 999)
-row = mine[0][1] if mine else rows[0] if rows else None
+# (the folder is shared with other agy sessions, whose newer conversations must not win). Without a start
+# time (created 0) all qualify; with none that qualifies, nothing is shown rather than another session's.
+mine = sorted((t, i) for i in rows for t in [started(i)] if t is not None and t >= created - 999)
+row = mine[0][1] if mine else None
 if not row:
     sys.exit()
 f = log(row)

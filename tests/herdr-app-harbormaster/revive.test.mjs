@@ -15,6 +15,7 @@ test("each kind's resume command, typed after a cd into the run's folder", () =>
   assert.equal(resumeLine("pi", "/home/u/.pi/agent/sessions/--x--/a.jsonl", ""), "pi --session /home/u/.pi/agent/sessions/--x--/a.jsonl");
   assert.equal(resumeLine("opencode", "ses_abc", "/p"), "cd '/p' && opencode --session ses_abc");
   assert.equal(resumeLine("agy", "28578ee5-95db", "/p"), "cd '/p' && agy --resume 28578ee5-95db");
+  assert.ok(!resumeLine("agy", "28578ee5-95db", "/p").includes("--settings"), "an orchestrator's folder trust is saved, so revive needs no session settings");
   assert.equal(resumeLine("copilot", "0cb9-26aa", "/p"), "cd '/p' && copilot --resume=0cb9-26aa");
 });
 

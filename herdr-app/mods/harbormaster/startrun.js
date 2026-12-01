@@ -221,8 +221,11 @@ export function runAgentName(repo, kind, input, now = Date.now()) {
 
 // The start-agent.sh arguments: a new tab in the repository's own space, no parent (the run must
 // outlive whoever started it, here nobody), the role that lets runs.sh list it until it has a run directory.
+// agy takes its task by `hc send`, not on its command line, so its folder-trust prompt would stop the run
+// before the task arrives. Picking the folder and pressing Start counts as trusting it, so agy gets
+// --accept-trust (agy saves the answer, which is what lets Revive start without the prompt later).
 export function startArgs({ name, cwd, taskFile, spaceId, kind = "claude", model = "" }) {
-  return ["--name", name, "--cwd", cwd, "--kind", kind, ...(model ? ["--model", model] : []), "--task-file", taskFile, "--no-parent",
+  return ["--name", name, "--cwd", cwd, "--kind", kind, ...(model ? ["--model", model] : []), ...(kind === "agy" ? ["--accept-trust"] : []), "--task-file", taskFile, "--no-parent",
     "--label", "role=orchestrator", "--label", `herdr.space=${spaceId}`, "--label", `herdr.tab=tb-${name}`];
 }
 
@@ -252,7 +255,7 @@ export function startOutcome(code, stdout, stderr) {
   const [word, address] = String(stdout).trim().split(/\s+/);
   if (code === 0 && word === "started") return { ok: true, address };
   const calm = {
-    trust: "Claude Code asks to trust the folder: answer it in the new tab",
+    trust: "The agent asks to trust the folder: answer it in the new tab",
     blocked: "A dialog is open in the new tab: answer it there",
     unconfirmed: "It started, but did not take the task: look in the new tab",
     exited: "The agent exited while starting: look in the new tab",
