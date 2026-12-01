@@ -33,13 +33,14 @@
 #   --arg      one extra argument for the agent, repeatable, e.g. --arg --auto
 #   --no-parent        an independent agent, not this terminal's child (a run's
 #              orchestrator, which must outlive the captain that started it)
-#   --accept-trust     answer Claude Code's folder trust prompt with "Yes". Pass it
-#              only for a folder the user said to trust. Also resumes a start
-#              that stopped at the prompt, under the same name
+#   --accept-trust     answer a folder trust prompt (Claude Code, agy) with "Yes".
+#              Pass it only for a folder the user said to trust. Also resumes a
+#              start that stopped at the prompt, under the same name
 #
 # Claude Code's trust prompt reports no status, and hc send is not refused there:
-# its Enter would pick the default, "No, exit". So this never sends until the
-# agent has reported.
+# its Enter would pick the default, "No, exit". agy's reports blocked ("Trust
+# this folder?") with "Yes" selected, where hc send is refused; Enter accepts
+# it. So this never sends until the agent reports ready.
 #
 # Prints one line:
 #   started <address>      it took the task (exit 0)
@@ -116,7 +117,6 @@ argv+=(${extra[@]+"${extra[@]}"})
 [ -z "$prompt_arg" ] || argv+=(-- "$task")
 argv=("$(cd "$(dirname "$0")" && pwd)/in-shell.sh" "${argv[@]}")
 
-status() { hc get "$name" --json 2>/dev/null | jq -r '.status.state // empty'; }
 state() { hc get "$name" --json 2>/dev/null | jq -r '.state // "gone"'; }
 trust_prompt() { hc read "$name" --lines 0 2>/dev/null | grep -qE 'trust this folder|Do you trust'; }
 
@@ -127,20 +127,45 @@ fi
 address=$(hc get "$name" --json | jq -r .address) || exit 1
 
 deadline=$((SECONDS + ready_wait))
+trust_answered=
 while :; do
-  [ "$(state)" = live ] || { echo "exited $address"; exit 7; }
-  current=$(status)
+  info=$(hc get "$name" --json 2>/dev/null)
+  [ "$(jq -r '.state // "gone"' <<<"$info")" = live ] || { echo "exited $address"; exit 7; }
+  current=$(jq -r '.status.state // empty' <<<"$info")
+  app=$(jq -r '.status.app // empty' <<<"$info")
+  msg=$(jq -r '.status.msg // empty' <<<"$info")
+  is_trust=
   case $current in
-    blocked) echo "blocked $address"; exit 5 ;;
-    "") ;;
+    blocked)
+      if [ "$msg" = "Trust this folder?" ] || trust_prompt; then
+        is_trust=1
+      else
+        echo "blocked $address"; exit 5
+      fi ;;
+    "")
+      if trust_prompt; then is_trust=1; fi ;;
     *) break ;;
   esac
-  if trust_prompt; then
+  if [ -n "$is_trust" ]; then
     [ -n "$accept_trust" ] || { echo "trust $address"; exit 4; }
-    hc keys "$name" down enter >/dev/null || exit 1
+    if [ -z "$trust_answered" ]; then
+      if [ "$kind" = agy ] || [ "$app" = antigravity ] || [ "$msg" = "Trust this folder?" ]; then
+        hc keys "$name" enter >/dev/null || exit 1
+      else
+        hc keys "$name" down enter >/dev/null || exit 1
+      fi
+      trust_answered=1
+    fi
+  else
+    trust_answered=
   fi
   [ "$SECONDS" -lt "$deadline" ] || { echo "timeout $address"; exit 8; }
-  hc wait "$name" --timeout 3 >/dev/null 2>&1
+  if [ -n "$is_trust" ] && [ "$current" = blocked ]; then
+    # hc wait returns at once while blocked, so pause instead of spinning or resending.
+    sleep 0.2
+  else
+    hc wait "$name" --timeout 3 >/dev/null 2>&1
+  fi
 done
 
 # Claude Code took the task at launch, also when this resumes a start that stopped
