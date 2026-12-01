@@ -29,13 +29,18 @@
 #                 agent is named by its worktree, e.g. pda-t3; the integration
 #                 worktree's as "integration". opencode keeps all sessions in one SQLite
 #                 database, found by each session's folder; opencode-usage.py (python3,
-#                 read-only) reads it, and without either opencode adds nothing.
+#                 read-only) reads it, and without either opencode adds nothing. agy
+#                 (Antigravity) conversations are found by their workspace_uris in
+#                 ${AGY_DATA_DIR}/conversation_summaries.db (python3, read-only) and counted from
+#                 brain/<id>/.system_generated/logs/transcript.jsonl; without either agy adds nothing.
 # Only messages from the run's start (orchestrator.json `started`) on count, for both:
 # what a session said before the run, or an older run that used the same prefix, is not
 # this run's. Claude Code logs one API response once per content block, each line
 # carrying the same usage, so responses are counted once by message id, across files
 # too, as a resumed session repeats earlier messages; pi by session and entry id, since
-# its 8-character entry ids repeat across sessions; opencode by message id. Its
+# its 8-character entry ids repeat across sessions; opencode by message id; agy by
+# conversation and step_index (PLANNER_RESPONSE lines can repeat; its input excludes the cache
+# reads, which are separate, and it reports no cache writes). Its
 # reasoning tokens count as output and a v2 compaction is a call like any other. A token is any of input, output,
 # cache read and cache write: `total` is their sum, as the context size Harbormaster
 # shows is.
@@ -56,11 +61,11 @@
 # cache_write, by_agent: [{name, kind, total, input, output, cache_read, cache_write,
 # models: [{model, input, output, cache_read, cache_write}]}], updated}, the orchestrator
 # first, then agents by size. `kind` is the program whose session files the counts came
-# from (claude, pi, opencode; copilot sessions are not counted; the one with most tokens if a name has two, null if
-# unknown). `models` splits the agent's four counts by the model of each response, largest
+# from (claude, pi, opencode, agy; copilot sessions are not counted; the one with most tokens if a name has two,
+# null if unknown). `models` splits the agent's four counts by the model of each response, largest
 # first, so an agent that switched models counts each response for its own; they sum to the
 # agent's counts. A model is as the source names it: Claude Code's message.model, pi's
-# "<provider>/<model>" and opencode's "<providerID>/<modelID>"; null when the source gives
+# "<provider>/<model>", opencode's "<providerID>/<modelID>" and agy's PLANNER_RESPONSE model; null when the source gives
 # none (Claude Code's "<synthetic>" too). No prices here: Harbormaster prices a model.
 # A cache from before models were kept (no `fmt` field on its .at lines, rows without a
 # model) is read again whole; rows of a file deleted since stay, under model null.
@@ -141,6 +146,27 @@ if found:
 PY
 }
 
+# agy_agents <pattern>...: "<folder name>\t<conversation id>" for each Antigravity conversation (sub-
+# conversations too) whose workspace is a folder matching one of the glob patterns, from the summaries
+# database's workspace_uris (a JSON list of file:// URIs). Read-only; nothing without python3 or the database.
+agy_agents() {
+  [ -e "$agy/conversation_summaries.db" ] && command -v python3 >/dev/null || return 0
+  python3 - "$agy/conversation_summaries.db" "$@" 2>/dev/null <<'PY'
+import fnmatch, json, sqlite3, sys
+db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=5)
+seen = set()
+for i, uris in db.execute("select conversation_id, workspace_uris from conversation_summaries"):
+    try:
+        folders = [u[7:] for u in json.loads(uris) if u.startswith("file://")]
+    except (ValueError, TypeError):
+        continue
+    for f in folders:
+        if any(fnmatch.fnmatchcase(f, p) for p in sys.argv[2:]) and i not in seen:
+            seen.add(i)
+            print(f.rstrip("/").rsplit("/", 1)[-1] + "\t" + i)
+PY
+}
+
 # Remember the orchestrator's current session.
 touch "$dir/sessions" || exit 1
 if [ -n "$terminal" ] && me=$(hc get "$terminal" --json 2>/dev/null); then
@@ -192,6 +218,7 @@ while read -r kind id; do
         [ -e "$f" ] && add orchestrator claude "$f"
       done ;;
     pi) [ -e "$id" ] && add orchestrator pi "$id" ;;
+    agy) [ -e "$agy/brain/$id/.system_generated/logs/transcript.jsonl" ] && add orchestrator agy "$agy/brain/$id/.system_generated/logs/transcript.jsonl" ;;
   esac
 done <"$dir/sessions"
 for r in $repos; do
@@ -218,6 +245,16 @@ for r in $repos; do
     done
   done
 done
+# Antigravity: conversations whose workspace is one of the run's worktrees, named by it.
+patterns=()
+for r in $repos; do
+  patterns+=(${prefix:+"$worktrees/$r/$prefix-*"} "$worktrees/$r/$(branch_slug "$branch")")
+done
+while IFS=$'\t' read -r name id; do
+  [ -n "$id" ] && [ -e "$agy/brain/$id/.system_generated/logs/transcript.jsonl" ] || continue
+  [ "$name" != "$(branch_slug "$branch")" ] || name=integration
+  add "$name" agy "$agy/brain/$id/.system_generated/logs/transcript.jsonl"
+done < <(agy_agents "${patterns[@]}")
 
 # Publishes a count: prints it, and without --print merges it into status.json.
 publish() {
@@ -287,6 +324,14 @@ parse() {
       | .message.usage as $u
       | ["pi:\($session):\(.id)", ([.message.provider // empty, .message.model // empty] | join("/")), $u.input // 0, $u.output // 0, $u.cacheRead // 0, $u.cacheWrite // 0]
       | @tsv' ;;
+    # agy: a transcript is brain/<conversation id>/.system_generated/logs/transcript.jsonl ($4); each
+    # PLANNER_RESPONSE carries input (cache reads excluded), output, cache_read_tokens and the model at
+    # its top level; a step may be logged twice, so rows are keyed by conversation and step_index. No cache writes.
+    agy) grep -aF -e PLANNER_RESPONSE | jq -rR --arg since "$2" --arg conv "$(basename "$(dirname "$(dirname "$(dirname "$4")")")")" 'fromjson?
+      | select(.type == "PLANNER_RESPONSE" and .step_index != null)
+      | select($since == "-" or (.created_at // "") >= $since)
+      | ["agy:\($conv):\(.step_index)", (.model // ""), .input_tokens // 0, .output_tokens // 0, .cache_read_tokens // 0, 0]
+      | @tsv' ;;
   esac
 }
 
@@ -328,7 +373,7 @@ update() {
     tail -c +$((off + 1)) "$f" | head -c $((size - off)) >"$chunk" || { rm -f "$chunk"; return 1; }
     partial=0
     [ -z "$(tail -c 1 "$chunk")" ] || partial=$(tail -n 1 "$chunk" | wc -c)
-    head -c $((size - off - partial)) "$chunk" | parse "$kind" "$started" "${f##*/}" >>"$cache/$key.tsv" ||
+    head -c $((size - off - partial)) "$chunk" | parse "$kind" "$started" "${f##*/}" "$f" >>"$cache/$key.tsv" ||
       { rm -f "$chunk"; return 1; }
     rm -f "$chunk"
     off=$((size - partial))

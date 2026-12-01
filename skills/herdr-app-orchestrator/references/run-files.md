@@ -446,13 +446,13 @@ last one; run `tokens.sh <run-directory>` by hand to see why, which also writes 
 `total` is the sum of the four kinds, as Harbormaster's context size is; each agent has the four kinds too
 (a count from before that lacks them shows its bar in one colour); `by_agent` lists the
 orchestrator first, then agents by size. Each agent also has `kind`, the program whose session files
-the counts came from (`claude`, `pi`, `opencode`; copilot sessions are not counted yet; the one with most tokens if a name has
+the counts came from (`claude`, `pi`, `opencode`, `agy`; copilot sessions are not counted yet; the one with most tokens if a name has
 sessions of two; `null` if unknown), and `models`, its four counts split by the model of each
 response, largest first, so an agent that switched models (Claude Code's `/model`) counts each
 response for its own; the four sums over `models` equal the agent's counts. A model is as the source
 names it: Claude Code's `message.model` (its own `<synthetic>` messages, and any response without one,
 are `null`), pi's `<provider>/<model>` from the assistant message, opencode's
-`<providerID>/<modelID>`; `null` when unknown. `tokens.sh` holds no prices: Harbormaster prices the
+`<providerID>/<modelID>`, agy's `model` on each `PLANNER_RESPONSE`; `null` when unknown. `tokens.sh` holds no prices: Harbormaster prices the
 models at display time. A count from before `models` existed lacks the fields. A count only grows: one lower than the count already in
 `status.json` is never written. What it counts, from the session files on this computer, and only
 messages from orchestrator.json's `started` on (what a session said before the run, or an older run
@@ -466,7 +466,8 @@ that used the same prefix, is not this run's):
   `pi <file>` is the earliest session in its folder whose header names that folder and that started
   after its terminal did; a session started there with `/new` later is missed. opencode is the same
   (`opencode <session id>`, in a terminal whose `status.app` starts with `opencode`), with the
-  session's sub-sessions counted too. Any other kind (copilot, which `start-agent.sh` starts with `--session-id=<uuid>`) is recorded from
+  session's sub-sessions counted too. agy (Antigravity) likewise: `agy <conversation id>` is the
+  earliest top-level conversation in its folder that began after its terminal, counted from its transcript. Any other kind (copilot, which `start-agent.sh` starts with `--session-id=<uuid>`) is recorded from
   the session its command line names (`--session-id`, `--session` or `--resume`), under the run's `kind`.
 - **Agents**: every session in the run's worktrees, `~/.herdr/worktrees/<repo>/<prefix>-*` for each
   repository in plan.md's `Repos:` (or the run's folder) and the integration worktree, found by Claude
@@ -477,12 +478,18 @@ that used the same prefix, is not this run's):
   session names its folder, so its sessions are listed by folder the same way. It is read, read-only,
   by `scripts/opencode-usage.py`, which needs `python3` (there is often no `sqlite3` program); without
   either, opencode adds nothing. Both of opencode's table generations are read (`session` + `message`,
-  `session_v2` + `session_message`); its older JSON files in `storage/` are not (tokens read the database only; the stats view's timing, `timing.sh`, reads `storage/` too, so a storage-only opencode install gets time but no tokens). Each is named by its worktree
+  `session_v2` + `session_message`); its older JSON files in `storage/` are not (tokens read the database only; the stats view's timing, `timing.sh`, reads `storage/` too, so a storage-only opencode install gets time but no tokens). agy keeps
+  its conversations in `~/.gemini/antigravity-cli/` (`AGY_DATA_DIR` moves it): `conversation_summaries.db`
+  names each conversation's folders in `workspace_uris`, read read-only through `python3` (without it or
+  the database agy adds nothing), and the usage is in `brain/<id>/.system_generated/logs/transcript.jsonl`,
+  on each `PLANNER_RESPONSE` line: `input_tokens` (cache reads excluded), `output_tokens`,
+  `cache_read_tokens` and `model`; agy reports no cache writes (0). The transcript is append-only, so it
+  is cached by byte offset like Claude's. Each is named by its worktree
   (`pda-t3`), the integration worktree's as `integration`.
 - **Each response once**: Claude Code writes one line per content block of a response, each with the
   same usage, so it counts each `message.id` once (they are one to one with `requestId`), across files
   too, as a resumed session repeats earlier messages; pi by session file and entry id, since pi's
-  8-character entry ids repeat across sessions; opencode by message id. opencode's reasoning tokens
+  8-character entry ids repeat across sessions; opencode by message id; agy by conversation and `step_index` (a step's line can repeat). opencode's reasoning tokens
   count as output, and a compaction is a call like any other.
 
 opencode's database is not append-only, so its sessions are cached differently: `.tokens/opencode_<session>.tsv`
