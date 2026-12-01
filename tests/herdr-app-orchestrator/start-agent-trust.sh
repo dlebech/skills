@@ -24,6 +24,7 @@ addr=$(cat "$state/addr")
 mode=$(cat "$state/mode")
 case $cmd in
   run)
+    printf '%s\n' "$@" >"$state/run.argv"
     touch "$state/live"
     echo '{}' ;;
   get)
@@ -150,5 +151,16 @@ check "agy delayed clear: exit 0" "$code" 0
 check "agy delayed clear: output" "$out" "started t7"
 check "agy delayed clear: sent enter once" "$(cat "$tmp/state/keys.log" 2>/dev/null)" "enter"
 check "agy delayed clear: sent task" "$(cat "$tmp/state/send.log" 2>/dev/null)" "do the work"
+
+# 7. agy's argv: the shared folder is added, and --settings trusts the cwd and allows hc send.
+setup_case idle t8
+run_start --kind agy --model m --shared /x
+argv=$(cat "$tmp/state/run.argv")
+check "agy argv: --add-dir /x" "$(grep -A1 -x -e '--add-dir' <<<"$argv" | tail -1)" "/x"
+check "agy argv: --model m" "$(grep -A1 -x -e '--model' <<<"$argv" | tail -1)" "m"
+settings=$(grep -A1 -x -e '--settings' <<<"$argv" | tail -1)
+check "agy settings: trustedWorkspaces is the cwd" "$(jq -c .trustedWorkspaces <<<"$settings")" "[\"$tmp/repo\"]"
+check "agy settings: allows hc send" "$(jq -c .permissions.allow <<<"$settings")" '["command(hc send)"]'
+check "agy --print-settings matches" "$(bash "$start" --name a1 --cwd "$tmp/repo" --kind agy --task-file "$task_file" --print-settings)" "$settings"
 
 exit "$failed"

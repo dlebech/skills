@@ -19,17 +19,23 @@
 # what ~/.bashrc sets up (nvm's node and npx, an installer's PATH), not only herdr-core's
 # environment. It is still the terminal's root program, and its terminal ends when it exits.
 #
-#   --kind     claude, pi or opencode (tested), codex or copilot (untested), or any
+#   --kind     claude, agy, pi or opencode (tested), codex or copilot (untested), or any
 #              program. copilot starts on a session id of its own (--session-id), so it
 #              can be resumed
-#   --model    claude: sonnet; pi: provider/id; opencode: provider/id
-#   --shared   claude only: allow reading and writing this absolute directory
-#              without a permission prompt. Claude is also allowed `hc send`, so
-#              it can report; other kinds have no such restriction
+#   --model    claude: sonnet; pi: provider/id; opencode: provider/id; agy: a model name, e.g. gemini-4-hydrogen-medium
+#   --shared   claude and agy: allow reading and writing this absolute directory
+#              without a permission prompt (agy: --add-dir). Both are also allowed
+#              `hc send`, so they can report; other kinds have no such restriction
 #   --allow    claude only: one more permission rule for its `permissions.allow`,
-#              repeatable, e.g. --allow 'Bash(git add:*)'. Other kinds ignore it
+#              repeatable, e.g. --allow 'Bash(git add:*)'. Other kinds, agy too
+#              (its rules are command(<prefix>), not Claude's syntax), ignore it
 #              (with one warning)
-#   --print-settings   claude only: print the --settings JSON and exit, starting nothing
+#   --print-settings   claude and agy: print the --settings JSON and exit, starting
+#              nothing. agy's settings trust --cwd for the session, so a trust prompt
+#              (and its permanent entry in agy's settings.json) does not come up.
+#              agy merges --settings into the user's settings.json according to its
+#              binary (MergeCliSettings); not verified for nested `permissions`, so a
+#              user's own allow/ask/deny lists may not survive for the session
 #   --arg      one extra argument for the agent, repeatable, e.g. --arg --auto
 #   --no-parent        an independent agent, not this terminal's child (a run's
 #              orchestrator, which must outlive the captain that started it)
@@ -96,6 +102,15 @@ case $kind in
     [ -z "$print_settings" ] || { echo "$settings"; exit 0; }
     argv+=(--settings "$settings")
     prompt_arg=1 ;;
+  agy)
+    # --add-dir brings the shared folder into the workspace, so writing there needs no approval.
+    # --settings is for this session only; the user's own settings.json is never touched. The
+    # run's folder is trusted there instead of through a prompt whose answer agy saves for good
+    # (trustedWorkspaces would grow with every run). permissions.allow takes command(<prefix>).
+    abs_cwd=$(cd "$cwd" 2>/dev/null && pwd) || abs_cwd=$cwd
+    settings=$(jq -cn --arg cwd "$abs_cwd" '{trustedWorkspaces: [$cwd], permissions: {allow: ["command(hc send)"]}}')
+    [ -z "$print_settings" ] || { echo "$settings"; exit 0; }
+    argv=("$bin" ${model:+--model "$model"} ${shared:+--add-dir "$shared"} --settings "$settings") ;;
   pi) argv=("$bin" ${model:+--model "$model"}) ;;
   opencode)
     argv=("$bin")
