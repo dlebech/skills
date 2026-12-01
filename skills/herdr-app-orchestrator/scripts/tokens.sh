@@ -53,8 +53,18 @@
 # where a file could not be read into the cache, is never written.
 #
 # Writes (or prints) status.json's `tokens`: {total, input, output, cache_read,
-# cache_write, by_agent: [{name, total, input, output, cache_read, cache_write}], updated}, the orchestrator first, then agents
-# by size. Exits 1, writing nothing, when the count failed.
+# cache_write, by_agent: [{name, kind, total, input, output, cache_read, cache_write,
+# models: [{model, input, output, cache_read, cache_write}]}], updated}, the orchestrator
+# first, then agents by size. `kind` is the program whose session files the counts came
+# from (claude, pi, opencode; copilot sessions are not counted; the one with most tokens if a name has two, null if
+# unknown). `models` splits the agent's four counts by the model of each response, largest
+# first, so an agent that switched models counts each response for its own; they sum to the
+# agent's counts. A model is as the source names it: Claude Code's message.model, pi's
+# "<provider>/<model>" and opencode's "<providerID>/<modelID>"; null when the source gives
+# none (Claude Code's "<synthetic>" too). No prices here: Harbormaster prices a model.
+# A cache from before models were kept (no `fmt` field on its .at lines, rows without a
+# model) is read again whole; rows of a file deleted since stay, under model null.
+# Exits 1, writing nothing, when the count failed.
 #
 # CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR, OPENCODE_DATA_DIR, AGY_DATA_DIR and HERDR_WORKTREES_ROOT move
 # where it looks, for tests; they default to ~/.claude, ~/.pi/agent,
@@ -221,7 +231,7 @@ publish() {
 stamp=$cache/.stamp
 trap 'rm -f "$stamp.$$" "$cache/.chunk.$$" "$cache/tokens.json.$$" "$cache"/*.tsv.$$ "$cache"/*.at.$$' EXIT
 if [ -s "$cache/tokens.json" ] && [ -e "$stamp" ] && [ "$(<"$stamp")" = "${#files[@]}" ] &&
-  jq -e '(.by_agent // []) | all(has("cache_read"))' "$cache/tokens.json" >/dev/null 2>&1 &&
+  jq -e '(.by_agent // []) | all(has("cache_read") and has("models"))' "$cache/tokens.json" >/dev/null 2>&1 &&
   [ -n "$(find "$stamp" -mmin -1 2>/dev/null)" ] &&
   { [ ${#files[@]} -eq 0 ] || [ -z "$(find "${files[@]}" -newer "$stamp" -print -quit 2>/dev/null)" ]; } &&
   # opencode.db's WAL changes with every opencode session on the machine, so with one
@@ -261,23 +271,27 @@ for i in "${!oc_names[@]}"; do
   [ "${oc_names[$i]}" != "$(branch_slug "$branch")" ] || oc_names[$i]=integration
 done
 
-# Usage rows "<id>\t<input>\t<output>\t<cache read>\t<cache write>" from transcript lines.
+# Usage rows "<id>\t<model>\t<input>\t<output>\t<cache read>\t<cache write>" from transcript
+# lines; the model is empty when unknown. A new kind adds a case here and in `add`.
 parse() {
   case $1 in
     claude) grep -aF -e '"usage"' | jq -rR --arg since "$2" 'fromjson?
       | select(.type == "assistant" and (.message.id // "") != "" and .message.usage != null)
       | select($since == "-" or (.timestamp // "") >= $since)
       | .message.usage as $u
-      | [.message.id, $u.input_tokens // 0, $u.output_tokens // 0, $u.cache_read_input_tokens // 0, $u.cache_creation_input_tokens // 0]
+      | [.message.id, (.message.model // "" | if . == "<synthetic>" then "" else . end), $u.input_tokens // 0, $u.output_tokens // 0, $u.cache_read_input_tokens // 0, $u.cache_creation_input_tokens // 0]
       | @tsv' ;;
     pi) grep -aF -e '"usage"' | jq -rR --arg since "$2" --arg session "$3" 'fromjson?
       | select(.type == "message" and .message.role == "assistant" and .message.usage != null)
       | select($since == "-" or (.timestamp // "") >= $since)
       | .message.usage as $u
-      | ["pi:\($session):\(.id)", $u.input // 0, $u.output // 0, $u.cacheRead // 0, $u.cacheWrite // 0]
+      | ["pi:\($session):\(.id)", ([.message.provider // empty, .message.model // empty] | join("/")), $u.input // 0, $u.output // 0, $u.cacheRead // 0, $u.cacheWrite // 0]
       | @tsv' ;;
   esac
 }
+
+# The cache's row format: 2 has the model in each row. A cache of another is read whole.
+fmt=2
 
 # A checksum of what a file held up to `off`: its first 4 kB and the 256 bytes before off.
 signature() {
@@ -290,21 +304,21 @@ signature() {
 # Brings one file's cache up to date: reads from where it stopped, up to the last whole
 # line (an agent may be writing the next one), or from the start when the file was
 # replaced, shrank, was rewritten, or the run's start changed. Its .at file holds
-# "<offset>\t<inode>\t<mtime>\t<since>\t<signature>\t<name>\t<kind>". Fails only when the
+# "<offset>\t<inode>\t<mtime>\t<since>\t<signature>\t<name>\t<kind>\t<fmt>". Fails only when the
 # cache cannot be written; a file gone since it was listed keeps its cache.
 update() {
-  local name=$1 kind=$2 f=$3 key at size inode mtime off=0 o_inode=- o_mtime=- o_since=- o_sig=- rest chunk partial
+  local name=$1 kind=$2 f=$3 key at size inode mtime off=0 o_inode=- o_mtime=- o_since=- o_sig=- o_name o_kind o_fmt=- chunk partial
   # The path as a file name, without forking; its end, which tells files apart, when long.
   key=${f//[^A-Za-z0-9]/_}
   [ ${#key} -le 200 ] || key=${key: -200}
   at=$cache/$key.at
   # GNU stat, then BSD/macOS.
   read -r size inode mtime < <(stat -c '%s %i %Y' "$f" 2>/dev/null || stat -f '%z %i %m' "$f" 2>/dev/null) || return 0
-  [ ! -e "$at" ] || IFS=$'\t' read -r off o_inode o_mtime o_since o_sig rest <"$at" || return 1
-  if [ "$o_inode" = "$inode" ] && [ "$o_mtime" = "$mtime" ] && [ "$o_since" = "$started" ] && [ "$off" -eq "$size" ]; then
+  [ ! -e "$at" ] || IFS=$'\t' read -r off o_inode o_mtime o_since o_sig o_name o_kind o_fmt <"$at" || return 1
+  if [ "$o_inode" = "$inode" ] && [ "$o_mtime" = "$mtime" ] && [ "$o_since" = "$started" ] && [ "$o_fmt" = "$fmt" ] && [ "$off" -eq "$size" ]; then
     return 0
   fi
-  if [ "$o_inode" != "$inode" ] || [ "$o_since" != "$started" ] || [ "$off" -gt "$size" ] ||
+  if [ "$o_inode" != "$inode" ] || [ "$o_since" != "$started" ] || [ "$o_fmt" != "$fmt" ] || [ "$off" -gt "$size" ] ||
     [ "$(signature "$f" "$off")" != "$o_sig" ]; then
     off=0
     : >"$cache/$key.tsv" || return 1
@@ -319,7 +333,7 @@ update() {
     rm -f "$chunk"
     off=$((size - partial))
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$off" "$inode" "$mtime" "$started" "$(signature "$f" "$off")" "$name" "$kind" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$off" "$inode" "$mtime" "$started" "$(signature "$f" "$off")" "$name" "$kind" "$fmt" \
     >"$at.$$" && mv "$at.$$" "$at" || return 1
 }
 
@@ -336,20 +350,29 @@ since_ms=0
 for i in "${!oc_ids[@]}"; do
   key=opencode_${oc_ids[$i]//[^A-Za-z0-9]/_}
   at=$cache/$key.at
-  o_stamp=- o_since=-
-  [ ! -e "$at" ] || IFS=$'\t' read -r o_stamp _ _ o_since _ <"$at" || o_stamp=-
-  [ "$o_stamp" != "${oc_stamps[$i]}" ] || [ "$o_since" != "$started" ] || continue
-  [ "$o_since" = "$started" ] || : >"$cache/$key.tsv" || exit 1
+  o_stamp=- o_since=- o_fmt=-
+  [ ! -e "$at" ] || IFS=$'\t' read -r o_stamp _ _ o_since _ _ _ o_fmt <"$at" || o_stamp=-
+  [ "$o_stamp" != "${oc_stamps[$i]}" ] || [ "$o_since" != "$started" ] || [ "$o_fmt" != "$fmt" ] || continue
+  # Another run start: read whole. Only the format differing (rows from before models were
+  # kept): the rows stay, with an empty model, so a message opencode deleted since still
+  # counts; the read below fills in the models.
+  if [ "$o_since" != "$started" ]; then
+    : >"$cache/$key.tsv" || exit 1
+  elif [ "$o_fmt" != "$fmt" ] && [ -s "$cache/$key.tsv" ]; then
+    awk -F'\t' -v OFS='\t' 'NF == 5 { print $1, "", $2, $3, $4, $5; next } 1' "$cache/$key.tsv" >"$cache/$key.tsv.$$" &&
+      mv "$cache/$key.tsv.$$" "$cache/$key.tsv" || exit 1
+  fi
   # opencode writes an assistant message with no tokens and fills them in when the step
   # ends, so a message seen again takes the larger of each kind; one gone from the read
   # (deleted since) stays as cached. A failed read caches nothing and leaves the stamp.
   rows=$(opencode_usage rows "${oc_ids[$i]}" "$since_ms") || { echo "could not read opencode's database in $opencode" >&2; exit 1; }
   { cat "$cache/$key.tsv" 2>/dev/null; [ -z "$rows" ] || printf '%s\n' "$rows"; } |
-    awk -F'\t' '{ if (!($1 in id)) order[++n] = $1; id[$1]
-      for (k = 2; k <= 5; k++) if ($k + 0 > v[$1, k]) v[$1, k] = $k + 0 }
-      END { for (j = 1; j <= n; j++) { m = order[j]; print m "\t" v[m, 2] + 0 "\t" v[m, 3] + 0 "\t" v[m, 4] + 0 "\t" v[m, 5] + 0 } }' \
+    awk -F'\t' '{ if (!($1 in id)) { order[++n] = $1; id[$1] }
+      if ($2 != "") model[$1] = $2   # the model may be filled in later, like the tokens
+      for (k = 3; k <= 6; k++) if ($k + 0 > v[$1, k]) v[$1, k] = $k + 0 }
+      END { for (j = 1; j <= n; j++) { m = order[j]; print m "\t" model[m] "\t" v[m, 3] + 0 "\t" v[m, 4] + 0 "\t" v[m, 5] + 0 "\t" v[m, 6] + 0 } }' \
       >"$cache/$key.tsv.$$" && mv "$cache/$key.tsv.$$" "$cache/$key.tsv" &&
-    printf '%s\t-\t-\t%s\t-\t%s\topencode\n' "${oc_stamps[$i]}" "$started" "${oc_names[$i]}" >"$at.$$" &&
+    printf '%s\t-\t-\t%s\t-\t%s\topencode\t%s\n' "${oc_stamps[$i]}" "$started" "${oc_names[$i]}" "$fmt" >"$at.$$" &&
     mv "$at.$$" "$at" || { echo "could not update the cache in $cache" >&2; exit 1; }
 done
 
@@ -363,22 +386,36 @@ for at in "$cache"/*.at; do
   if [ "$name" = orchestrator ]; then first+=("$at" "${at%.at}.tsv"); else rest+=("$at" "${at%.at}.tsv"); fi
 done
 
-# Each response once; then the totals and each agent's share.
+# Each response once; then the totals and each agent's share, by kind and model. A row
+# cached before models were kept has five fields: its model is unknown.
 tokens=$(awk -F'\t' '
-  FILENAME ~ /\.at$/ { name = $6; next }
-  NF == 5 && !seen[$1]++ {
-    i += $2; o += $3; r += $4; w += $5
-    bi[name] += $2; bo[name] += $3; br[name] += $4; bw[name] += $5
+  FILENAME ~ /\.at$/ { name = $6; kind = $7; next }
+  NF == 5 { $0 = $1 FS FS $2 FS $3 FS $4 FS $5; NF = 6 }
+  NF == 6 && !seen[$1]++ {
+    i += $3; o += $4; r += $5; w += $6
+    k = name "\t" kind "\t" $2
+    bi[k] += $3; bo[k] += $4; br[k] += $5; bw[k] += $6
   }
   END {
     printf "%d\t%d\t%d\t%d\n", i, o, r, w
-    for (n in bi) printf "%s\t%d\t%d\t%d\t%d\n", n, bi[n], bo[n], br[n], bw[n]
+    for (k in bi) printf "%s\t%d\t%d\t%d\t%d\n", k, bi[k], bo[k], br[k], bw[k]
   }' /dev/null ${first[@]+"${first[@]}"} ${rest[@]+"${rest[@]}"} | jq -Rnc --arg updated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+  def sum(f): map(f) | add;
   [inputs | split("\t")] as $l
   | ($l[0] | map(tonumber)) as [$i, $o, $r, $w]
+  # One row per name, kind and model: [name, kind, model, input, output, cache read, cache write].
+  | ($l[1:] | map({name: .[0], kind: (.[1] | if . == "" then null else . end), model: (.[2] | if . == "" then null else . end),
+                   input: (.[3] | tonumber), output: (.[4] | tonumber), cache_read: (.[5] | tonumber), cache_write: (.[6] | tonumber)})
+     | map(.total = .input + .output + .cache_read + .cache_write)) as $rows
   | {total: ($i + $o + $r + $w), input: $i, output: $o, cache_read: $r, cache_write: $w,
-     by_agent: ($l[1:] | map((.[1:] | map(tonumber)) as [$ai, $ao, $ar, $aw]
-         | {name: .[0], total: ($ai + $ao + $ar + $aw), input: $ai, output: $ao, cache_read: $ar, cache_write: $aw})
+     by_agent: ($rows | group_by(.name) | map(
+         . as $g
+         | ($g | group_by(.kind) | map({kind: .[0].kind, total: sum(.total)}) | sort_by(-.total) | .[0].kind) as $kind
+         | {name: $g[0].name, kind: $kind, total: sum(.total), input: sum(.input), output: sum(.output),
+            cache_read: sum(.cache_read), cache_write: sum(.cache_write),
+            models: ($g | group_by(.model) | map({model: .[0].model, input: sum(.input), output: sum(.output),
+                       cache_read: sum(.cache_read), cache_write: sum(.cache_write)})
+                     | sort_by(-(.input + .output + .cache_read + .cache_write)))})
        | sort_by(if .name == "orchestrator" then 0 else 1 end, -.total)),
      updated: $updated}') && [ -n "$tokens" ] || exit 1
 
