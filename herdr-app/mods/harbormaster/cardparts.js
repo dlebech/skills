@@ -6,6 +6,8 @@ import { taskTone, taskAgents, shownStage, isParked, putAway, resumeRun, deleteR
 import { openUrl, orchestratorState } from "./live.js";
 import { plural, shortRef, stateText, TYPE } from "./ui.js";
 import { tokenText, tokenHeadline } from "./context.js";
+import { runCost, cardCost, ESTIMATE_NOTE } from "./prices.js";
+import { billingOverrides } from "./tracking.js";
 import { hotText, memText } from "./resources.js";
 import { setNote, noteText } from "./note.js";
 import { closableDone } from "./crewrows.js";
@@ -44,16 +46,22 @@ export function pill(t, text, tone, solid = false) {
 // where a narrow row has room for it. For .map() on the row it goes in.
 export const withContext = (view, t, id, address, run = null) => (el) => {
   const c = view.contexts?.[address];
-  if (!c) return el;
-  return el.child(div().id(`${id}-ctx`).flex_none().text_size(T(10.5, "meta")).text_color(t.dim).child(`${inPane ? "ctx " : ""}${tokenText(c.tokens)}`)
+  // The card also says what the run costs you: the metered estimate, dim beside the context size, or alone when
+  // the context is unknown (a finished run, or one whose orchestrator is gone); the pane's Tokens section has the rest.
+  const cost = !inPane && run?.tokens?.byAgent ? cardCost(runCost(run.tokens.byAgent, billingOverrides())) : null;
+  if (!c && !cost) return el;
+  return el.child(div().id(`${id}-ctx`).flex_none().text_size(T(10.5, "meta")).text_color(t.dim)
+    .child([c && `${inPane ? "ctx " : ""}${tokenText(c.tokens)}`, cost].filter(Boolean).join(" · "))
     .tooltip(contextTip(view, address, run)));
 };
 
 // What withContext's hover says: the context size, and for an orchestrator the run's total; null without either.
 const contextTip = (view, address, run = null) => {
+  const metered = run?.tokens?.byAgent ? cardCost(runCost(run.tokens.byAgent, billingOverrides())) : null;
   const c = view.contexts?.[address];
   return [c && `Context: ${c.tokens.toLocaleString("en")} tokens${c.model ? ` (${c.model})` : ""}, as of its last turn`,
-    run?.tokens && `Run total: ${tokenHeadline(run.tokens)} (${run.tokens.total.toLocaleString("en")} in all), all its agents`].filter(Boolean).join("\n") || null;
+    run?.tokens && `Run total: ${tokenHeadline(run.tokens)} (${run.tokens.total.toLocaleString("en")} in all), all its agents`,
+    metered && `Metered cost so far: ${metered}. ${ESTIMATE_NOTE}`].filter(Boolean).join("\n") || null;
 };
 
 // A small "85% · 2.1G" badge for an agent and the commands it runs, above resources.js's HOT

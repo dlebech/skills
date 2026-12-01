@@ -263,6 +263,10 @@ export const ciUsualOf = (repo) => usualCi((shared(CI_KEY)?.[repo] ?? []).map((x
 // The user's review flow per repository folder: {[folder name]: "peer" | "self"}.
 export const reviewFlows = () => shared(FLOWS_KEY) ?? {};
 
+// How the user has set each agent kind's billing, {[kind]: "metered"|"subscription"}, in shared state
+// harbormaster.billing; prices.js billingOf falls back to its defaults for a kind not in it.
+export const billingOverrides = () => { const o = shared("harbormaster.billing"); return o && typeof o === "object" ? o : {}; };
+
 // The flows store with a folder's flow set ("peer" | "self"), or with anything else removed
 // (back to the default). The same store for no key.
 export function withFlow(store, key, flow) {

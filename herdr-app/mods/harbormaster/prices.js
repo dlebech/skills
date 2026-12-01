@@ -177,3 +177,45 @@ export function money(usd) {
   if (v >= 100) return `≈ $${Math.round(v)}`;
   return `≈ $${v.toFixed(2)}`;
 }
+
+// ---- Display text shared by the run pane, the run card and Stats ----
+
+// The hover note every estimate carries: the table's date and what kind of figure it is.
+export const ESTIMATE_NOTE = `An estimate at base-tier API prices from a table checked ${PRICES_CHECKED}; long-context tiers and discounts are not modelled.`;
+
+const SUB_NOTE = "Your plan covers this; the figure is what the API would charge.";
+const UNPRICED_NOTE = (tokens) => `${tokens.toLocaleString("en")} tokens on models without a known price are not counted.`;
+
+// The model an agent mostly used, "claude-opus-5-5", with "+1" when it used more; null without models.
+// A null model id shows as "—".
+export function modelLabel(models) {
+  if (!Array.isArray(models) || models.length === 0) return null;
+  const size = (m) => n(m.input) + n(m.output) + n(m.cache_read) + n(m.cache_write);
+  const top = models.reduce((a, b) => (size(b) > size(a) ? b : a));
+  return `${top.model || "—"}${models.length > 1 ? ` +${models.length - 1}` : ""}`;
+}
+
+// The run's cost as the Tokens headline says it, and the tooltip words. `rc` is runCost's result.
+// text is null when nothing in the run could be priced (or it has no models: an older status.json).
+export function costHeadline(rc) {
+  const hasM = rc.metered != null, hasI = rc.included != null;
+  const text = hasM && hasI ? `${money(rc.metered)} metered · ${money(rc.included)} included`
+    : hasI ? `${money(rc.included)} · included in your plan` : hasM ? money(rc.metered) : null;
+  if (text == null) return { text: null, tip: null };
+  return { text, tip: [ESTIMATE_NOTE, hasI && "Included (subscription) agents are covered by their plan; their figure is what the API would charge.", rc.unknown > 0 && UNPRICED_NOTE(rc.unknown)].filter(Boolean).join("\n") };
+}
+
+// One agent's entry of runCost's perAgent: its estimate text ("≈ $4.20", "≈ $6.40 included", "—" for
+// models with no price, null for an agent without models), its model label and its tooltip lines.
+export function agentCost(a) {
+  const label = modelLabel(a.models);
+  if (label == null) return { text: null, model: null, tip: null };
+  const c = costOf(a.models);
+  const text = c.usd == null ? "—" : a.billing === "subscription" ? `${money(c.usd)} included` : money(c.usd);
+  const models = a.models.map((m) => m.model || "unknown model").join(", ");
+  const tip = [`Models: ${models}`, c.usd == null ? "No price known for these models." : ESTIMATE_NOTE, c.usd != null && a.billing === "subscription" && SUB_NOTE, c.usd != null && c.unknown > 0 && UNPRICED_NOTE(c.unknown)].filter(Boolean).join("\n");
+  return { text, model: label, tip };
+}
+
+// The run card's figure: the metered estimate only, "≈ $1.10"; null when the run has no metered cost.
+export const cardCost = (rc) => (rc.metered != null && rc.metered > 0 ? money(rc.metered) : null);

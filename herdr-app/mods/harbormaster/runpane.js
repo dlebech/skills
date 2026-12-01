@@ -20,7 +20,8 @@ import { workerTree } from "./crewrows.js";
 import { askedLevel } from "./inbox.js";
 import { askClick } from "./askclick.js";
 import { issueLinkPill } from "./issuelinks.js";
-import { reviewFlows } from "./tracking.js";
+import { reviewFlows, billingOverrides } from "./tracking.js";
+import { runCost, costHeadline, agentCost } from "./prices.js";
 import { showsFlow } from "./needaction.js";
 import { T, drawnInPane, pill, withContext, withUsage, statusDot, STAGE, stagesOf, taskStrip, tasksText, noteRows, actionButton, actionRow, PASS, AMBER, isOpen, runProps } from "./cardparts.js";
 import { needItemsOf, markProofRead, firstToOpen, reviewedOf, said, isFinished, claimRowsOf, pathLink } from "./needitems.js";
@@ -36,7 +37,7 @@ export function cardHeader(view, t, r, f, meta, lead = null) {
         .children(levelTags(view, t, r, r.key, false, f.closed))
         .when(Boolean(r.machine), (el) => el.child(div().flex_none().text_size(TYPE.meta).px(5).rounded(4).bg(t.raised).text_color(t.muted).child(r.machine))))
       .child(metaLine(t, r, meta, lead)))
-    .map(withContext(view, t, `run-${r.key}`, r.terminal))
+    .map(withContext(view, t, `run-${r.key}`, r.terminal, r))
     .child(runPin(t, `pin-${r.key}`, r, f.orch))
     .child(statusDot(t, f.dot))
     .when(Boolean(f.parkedNext), (el) => el.child(div().id(`parked-next-${r.key}`).min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim)
@@ -405,7 +406,7 @@ function decisionsSection(view, t, r) {
 // them in magenta, cache reads in grey and the total in bold; colours apart from the status ones.
 // It folds out to each agent's bar, scaled to the run's total, stacked fresh over cache reads,
 // with the exact numbers on hover.
-function tokensSection(view, t, r) {
+export function tokensSection(view, t, r) {
   const FRESH = t.ansi6 ?? t.accent, OUT = t.ansi5 ?? "#b07cd8";
   const { total, input, output, cacheRead, cacheWrite, byAgent, updated } = r.tokens;
   const n = (v) => v.toLocaleString("en");
@@ -413,14 +414,21 @@ function tokensSection(view, t, r) {
   const tip = (x) => `fresh ${n(fresh(x))} (in ${n(x.input)}, out ${n(x.output)}, cache write ${n(x.cacheWrite)}) · cache read ${n(x.cacheRead)}`;
   const pct = (v) => `${((100 * v) / total).toFixed(2)}%`;
   const key = `tok-${r.key}`, open = isOpen(view, key);
-  const row = (a) => h_flex().id(`tok-${r.key}-${a.name}`).gap(8).items_center().h(18).text_size(TYPE.meta)
-    .tooltip(a.split ? `${a.name}: ${tip(a)}` : `${a.name}: ${n(a.total)} tokens`)
+  // The estimate: per agent and for the run; without models (an older status.json) there is none.
+  const cost = runCost(byAgent, billingOverrides());
+  const head$ = costHeadline(cost);
+  // By position, not name: runCost's perAgent is in byAgent's order, and two agents may share a name.
+  const per = cost.perAgent.map(agentCost);
+  const row = (a, i) => h_flex().id(`tok-${r.key}-${a.name}`).gap(8).items_center().h(18).text_size(TYPE.meta)
+    .tooltip([a.split ? `${a.name}: ${tip(a)}` : `${a.name}: ${n(a.total)} tokens`, per[i]?.tip].filter(Boolean).join("\n"))
     .child(div().flex_none().w(96).truncate().text_color(a.name === "orchestrator" ? t.foreground : t.muted).child(a.name))
     .child(div().flex_1().min_w(0).h(5).rounded(3).bg(t.raised).overflow_hidden().flex()
       // A count from before the split has only a total: all of it fresh.
       .child(div().h_full().flex_none().bg(FRESH).w(pct(a.split ? fresh(a) : a.total)))
       .child(div().h_full().flex_none().bg(t.dim).w(pct(a.split ? a.cacheRead : 0))))
-    .child(div().flex_none().w(44).text_color(t.dim).child(tokenText(a.total)));
+    .child(div().flex_none().w(44).text_color(t.dim).child(tokenText(a.total)))
+    .when(Boolean(per[i]?.text), (el) => el.child(div().flex_none().truncate().text_color(t.dim)
+      .child([per[i].text, per[i].model].filter(Boolean).join(" · "))));
   // A count from before the split has only a total: show just that.
   const split = input + output + cacheWrite + cacheRead > 0;
   const items = !split ? [{ text: `total ${tokenText(total)}`, bold: true }] : [
@@ -430,14 +438,14 @@ function tokensSection(view, t, r) {
     { text: `total ${tokenText(total)}`, bold: true },
   ];
   // The fold line is one dim line, total then fresh; the coloured breakdown (and when it was counted) is in the section.
-  const line = [{ text: tokenText(total) }, split && { text: `${tokenText(input + output + cacheWrite)} fresh` }];
+  const line = [{ text: tokenText(total) }, split && { text: `${tokenText(input + output + cacheWrite)} fresh` }, head$.text && { text: head$.text }];
   const breakdown = h_flex().flex_wrap().items_center().text_size(TYPE.meta).text_color(t.dim)
     .children(joined(t, [...items, updated && { el: div().flex_none().text_color(t.dim).child(`counted ${ago(updated)}`) }]));
   const budget = r.budget && div().id(`budget-${r.key}`).text_size(TYPE.meta).text_color(overBudget(r) ? t.blocked : t.dim)
     .tooltip("A soft budget: crossing it asks you whether to continue, compact or stop; nothing stops by itself")
     .child(`${overBudget(r) ? "Over" : "Under"} its soft budget of ${tokenText(r.budget)} tokens`);
-  const head = byAgent.length > 0 ? foldLine(view, t, key, `${tokenDetail(r.tokens)}\n${open ? "Hide" : "Show"} each agent's tokens`, line, null, "Tokens")
-    : div().id(key).tooltip(tokenDetail(r.tokens)).child(titleLine(t, "Tokens", line));
+  const head = byAgent.length > 0 ? foldLine(view, t, key, `${tokenDetail(r.tokens)}${head$.tip ? `\n${head$.tip}` : ""}\n${open ? "Hide" : "Show"} each agent's tokens`, line, null, "Tokens")
+    : div().id(key).tooltip(tokenDetail(r.tokens) + (head$.tip ? `\n${head$.tip}` : "")).child(titleLine(t, "Tokens", line));
   // Without per-agent bars there is nothing to unfold: the breakdown is shown.
   return stack(head, [byAgent.length === 0 || open ? breakdown : null, budget, ...(open ? byAgent.map(row) : [])]);
 }
