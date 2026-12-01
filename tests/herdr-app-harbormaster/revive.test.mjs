@@ -14,6 +14,7 @@ test("each kind's resume command, typed after a cd into the run's folder", () =>
   assert.equal(resumeLine("claude", "3849af18-aa", "/home/u/app"), "cd '/home/u/app' && claude --resume 3849af18-aa");
   assert.equal(resumeLine("pi", "/home/u/.pi/agent/sessions/--x--/a.jsonl", ""), "pi --session /home/u/.pi/agent/sessions/--x--/a.jsonl");
   assert.equal(resumeLine("opencode", "ses_abc", "/p"), "cd '/p' && opencode --session ses_abc");
+  assert.equal(resumeLine("agy", "28578ee5-95db", "/p"), "cd '/p' && agy --resume 28578ee5-95db");
   assert.equal(resumeLine("copilot", "0cb9-26aa", "/p"), "cd '/p' && copilot --resume=0cb9-26aa");
 });
 

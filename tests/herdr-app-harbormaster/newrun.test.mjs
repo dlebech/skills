@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_PROFILE, AGENTS, agentFor, agentArgv, lastProfile, skillPrompt, roleValue, matchModels, modelProblems, setRole, parsePiModels, parseOpencodeModels, profileText, parseProfile, profileFor, buildPrompt, inputProblem, prRef, runAgentName, startArgs,
+  DEFAULT_PROFILE, AGENTS, agentFor, agentArgv, lastProfile, skillPrompt, roleValue, matchModels, modelProblems, setRole, parsePiModels, parseOpencodeModels, parseAgyModels, profileText, parseProfile, profileFor, buildPrompt, inputProblem, prRef, runAgentName, startArgs,
   startOutcome, parsePrefs, draftsFor, remember, prefillProfile, lastReviewProfile,
 } from "../../herdr-app/mods/harbormaster/startrun.js";
 import { newRunArgs } from "../../herdr-app/mods/harbormaster/commands.js";
@@ -148,12 +148,19 @@ test("a review started from here says starting… until its run is seen or five 
   assert.equal(reviewStarting(null, 1000), false);
 });
 
+test("agy models: ids from the table, after spinner frames and ANSI escapes", () => {
+  const out = "\x1b[2KFetching available models...\r\x1b[2K\rFetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+    + "gemini-4-hydrogen-low    Gemini 4 Hydrogen (Low)\n";
+  assert.deepEqual(parseAgyModels(out), ["gemini-4-hydrogen-high", "gemini-4-hydrogen-low"]);
+  assert.deepEqual(parseAgyModels("Fetching available models...\r\n"), []);
+});
+
 test("the agent: the remembered one while installed, else Claude Code, else the first installed", () => {
   assert.equal(agentFor({ agent: "pi" }, ["claude", "pi"]), "pi");
   assert.equal(agentFor({ agent: "codex" }, ["claude", "pi"]), "claude"); // uninstalled since
   assert.equal(agentFor({}, ["pi", "opencode"]), "pi");
   assert.equal(agentFor(null, []), "claude"); // nothing found: as before there was a choice
-  assert.deepEqual(AGENTS.map((a) => a.id), ["claude", "pi", "opencode", "codex"]);
+  assert.deepEqual(AGENTS.map((a) => a.id), ["claude", "pi", "opencode", "agy", "codex"]);
 });
 
 test("Codex starts without its shared server, so its commands get its own HC_TERMINAL_ID", () => {
@@ -165,6 +172,9 @@ test("each agent runs the skill its own way, with agent= for any but Claude Code
   assert.equal(skillPrompt("claude", "s", "a b"), "/s a b");
   assert.equal(skillPrompt("pi", "s", "a b"), "/skill:s a b");
   assert.equal(skillPrompt("opencode", "s", "a b"), "Use the s skill with these arguments: a b");
+  assert.equal(skillPrompt("agy", "s", "a b"), "/s a b");
+  assert.equal(buildPrompt({ kind: "issue", input: "1", profile: profileFor("issue", null, "agy"), agent: "agy" }), "/herdr-app-orchestrator 1 agent=agy autonomy=L1");
+  assert.deepEqual(roleValue("agy:gemini-4-hydrogen-high"), { kind: "agy", model: "gemini-4-hydrogen-high" });
   const pi = profileFor("issue", null, "pi");
   assert.equal(profileText(pi), "autonomy=L1"); // Claude's model names are not pi's
   assert.equal(buildPrompt({ kind: "issue", input: "12 agent=claude", profile: pi, agent: "pi" }), "/skill:herdr-app-orchestrator 12 agent=pi autonomy=L1");

@@ -8,6 +8,13 @@
 //                ~/.local/share/opencode/opencode.db (read-only, with python3; a second
 //                opencode in the same folder can be mistaken for it). The terminal's app is
 //                taken to be named opencode*: check `hc get` on one if it does not show.
+//   agy          the newest top-level conversation whose workspace is the terminal's folder in
+//                ~/.gemini/antigravity-cli/conversation_summaries.db (read-only, with python3), and
+//                the last PLANNER_RESPONSE in its brain/<id>/.system_generated/logs/transcript.jsonl:
+//                {"type":"PLANNER_RESPONSE","model":"gemini-4-hydrogen-high","input_tokens":11753,
+//                "cache_read_tokens":0,"output_tokens":346,...}; tokens are those three added.
+//                A second agy in the same folder can be mistaken for it. The terminal's app is
+//                `antigravity` in hc; antigravity* and agy* are both accepted.
 // Other programs show nothing until a case is added below.
 
 import { exec } from "herdr";
@@ -75,6 +82,36 @@ for s, m, where in (("session", "message", "data like '%\"assistant\"%'"), ("ses
             best = (created, n, mod)
 if best:
     print("%s\t%d\t%s" % (a, best[1], best[2]))
+PY
+      ;;
+    antigravity*|agy*)
+      python3 - "$a" "$cwd" 2>/dev/null <<'PY'
+import json, os, sqlite3, sys
+a, cwd = sys.argv[1:3]
+root = os.environ.get("AGY_DATA_DIR") or os.path.expanduser("~/.gemini/antigravity-cli")
+path = os.path.join(root, "conversation_summaries.db")
+if not os.path.exists(path):
+    sys.exit()
+db = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+# workspace_uris is a JSON list of file:// URIs; the times are ISO text, which sorts as time.
+row = db.execute("select conversation_id from conversation_summaries where parent_conversation_id = '' "
+                 "and workspace_uris like ? order by last_modified_time desc limit 1", ('%"file://' + cwd + '"%',)).fetchone()
+if not row:
+    sys.exit()
+f = os.path.join(root, "brain", row[0], ".system_generated", "logs", "transcript.jsonl")
+best = None
+for line in open(f, errors="replace") if os.path.exists(f) else ():
+    try:
+        d = json.loads(line)
+    except ValueError:
+        continue
+    if not isinstance(d, dict) or d.get("type") != "PLANNER_RESPONSE":
+        continue
+    n = sum(int(d.get(k) or 0) for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
+    if n > 0:
+        best = (n, d.get("model") or "")
+if best:
+    print("%s\t%d\t%s" % (a, best[0], best[1]))
 PY
       ;;
   esac

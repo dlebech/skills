@@ -13,7 +13,7 @@ command -v jq >/dev/null || { echo "needs jq" >&2; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export OPENCODE_DATA_DIR=$tmp/opencode CLAUDE_CONFIG_DIR=$tmp/claude PI_CODING_AGENT_DIR=$tmp/pi HERDR_WORKTREES_ROOT=$tmp/wt
+export AGY_DATA_DIR=$tmp/agy OPENCODE_DATA_DIR=$tmp/opencode CLAUDE_CONFIG_DIR=$tmp/claude PI_CODING_AGENT_DIR=$tmp/pi HERDR_WORKTREES_ROOT=$tmp/wt
 mkdir -p "$tmp/bin" "$tmp/run" "$tmp/repo"
 run=$tmp/run
 cat >"$tmp/bin/hc" <<'HC'
@@ -45,4 +45,29 @@ export HC_GET='{"state":"live","foreground":{"pid":999999,"argv":["claude","--re
 jq '.kind = "claude"' "$run/orchestrator.json" >"$run/o.tmp" && mv "$run/o.tmp" "$run/orchestrator.json"
 "$tokens" --print "$run" >/dev/null 2>&1
 check "a claude without its pid file adds no --resume id from its command line" "$(wc -l <"$run/sessions" | tr -d ' ')" "2"
+
+# agy: no pid map, so the earliest top-level conversation of the folder that began at or after the terminal.
+mkdir -p "$tmp/agy"
+python3 -I - "$tmp/agy/conversation_summaries.db" "$tmp/repo" <<'PY'
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("create table conversation_summaries (conversation_id text, workspace_uris text, last_user_input_time text, parent_conversation_id text)")
+w = json.dumps(["file://" + sys.argv[2]])
+for row in [("before", w, "2026-01-01 09:58:00.1+00:00", ""), ("child", w, "2026-01-01 10:00:05.123456789+00:00", "first"),
+            ("elsewhere", json.dumps(["file:///w/other"]), "2026-01-01 10:00:06+00:00", ""),
+            ("second", w, "2026-01-01 10:30:00.5+00:00", ""), ("first", w, "2026-01-01 10:45:00+00:00", "")]:
+    db.execute("insert into conversation_summaries values (?, ?, ?, ?)", row)
+db.commit()
+PY
+# "first" began at 10:00:10 (its transcript) but its last prompt came at 10:45, after "second" began.
+mkdir -p "$tmp/agy/brain/first/.system_generated/logs" "$tmp/agy/brain/second/.system_generated/logs"
+echo '{"created_at":"2026-01-01T10:00:10Z"}' >"$tmp/agy/brain/first/.system_generated/logs/transcript.jsonl"
+echo '{"created_at":"2026-01-01T10:30:00Z"}' >"$tmp/agy/brain/second/.system_generated/logs/transcript.jsonl"
+jq '.kind = "agy"' "$run/orchestrator.json" >"$run/o.tmp" && mv "$run/o.tmp" "$run/orchestrator.json"
+# created_ms 2026-01-01T10:00:00Z
+export HC_GET=$(jq -cn --arg c "$tmp/repo" '{state: "live", created_ms: 1767261600000, foreground: {pid: 1, cwd: $c, argv: ["agy"]}, status: {app: "antigravity"}}')
+"$tokens" --print "$run" >/dev/null 2>&1
+check "agy: the earliest top-level conversation after the terminal is recorded" "$(tail -n 1 "$run/sessions")" "agy first"
+"$tokens" --print "$run" >/dev/null 2>&1
+check "and only once" "$(grep -c '^agy ' "$run/sessions")" "1"
 exit $fail
