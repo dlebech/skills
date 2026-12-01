@@ -68,7 +68,7 @@ check "total" 684 "$(count .total)"
 check "by agent" '[["orchestrator","agy",18],["integration","agy",600],["xx-t1","agy",66]]' \
   "$(count '[.by_agent[] | [.name, .kind, .total]] | sort_by(if .[0] == "orchestrator" then 0 else 1 end, -.[2])')"
 check "models of a switching agent" \
-  '[{"model":"gemini-x","input":10,"output":20,"cache_read":30,"cache_write":0},{"model":"gemini-y","input":1,"output":2,"cache_read":3,"cache_write":0}]' \
+  '[{"kind":"agy","model":"gemini-x","input":10,"output":20,"cache_read":30,"cache_write":0},{"kind":"agy","model":"gemini-y","input":1,"output":2,"cache_read":3,"cache_write":0}]' \
   "$(count '.by_agent[] | select(.name == "xx-t1") | .models')"
 check "rerun is the same" 684 "$(count .total)"
 
@@ -82,4 +82,14 @@ check "the cache is read up to the file's end" "$(stat -c %s "$t")" "$(cut -f1 "
 # No database: nothing from agy, and no failure.
 rm -rf "$run/.tokens" "$run/sessions"; touch "$run/sessions"
 check "no agy data" 0 "$(AGY_DATA_DIR=$tmp/none count .total)"
+
+# One agent name with a claude session and an agy conversation: each model row keeps its own kind, so a
+# price is not taken from the agent's dominant kind.
+cdir=$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$wt/xx-t1" | sed 's/[^A-Za-z0-9-]/-/g')
+mkdir -p "$cdir"
+jq -nc '{type: "assistant", timestamp: "2026-12-01T10:06:00.000Z", message: {id: "m1", model: "claude-opus-5-5",
+  usage: {input_tokens: 400, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0}}}' >"$cdir/s1.jsonl"
+check "a mixed agent's kind is the larger one" '"claude"' "$(count '.by_agent[] | select(.name == "xx-t1") | .kind')"
+check "and each model row has its own kind" '[["claude","claude-opus-5-5"],["agy","gemini-x"],["agy","gemini-y"]]' \
+  "$(count '.by_agent[] | select(.name == "xx-t1") | [.models[] | [.kind, .model]]')"
 exit $fail

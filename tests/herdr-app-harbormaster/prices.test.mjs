@@ -2,7 +2,7 @@
 // Run: node --import ./loader.mjs --test prices.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PRICES, PRICES_CHECKED, priceOf, costOf, billingOf, DEFAULT_BILLING, runCost, money } from "../../herdr-app/mods/harbormaster/prices.js";
+import { PRICES, PRICES_CHECKED, priceOf, costOf, billingOf, DEFAULT_BILLING, runCost, sumModels, costByBilling, money } from "../../herdr-app/mods/harbormaster/prices.js";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -88,12 +88,26 @@ test("runCost splits metered and included, and tolerates old by_agent", () => {
   assert.deepEqual(runCost(undefined), { metered: null, included: null, unknown: 0, perAgent: [] });
 });
 
+test("a model's own kind is billed, not its agent's kind", () => {
+  // One agent name with a claude session (included) and an agy session (metered), the agent's kind being claude.
+  const models = [{ kind: "claude", model: "claude-opus-5-5", input: 1e6 }, { kind: "agy", model: "gemini-4-hydrogen-low", output: 1e6 }];
+  const agent = { name: "integration", kind: "claude", models };
+  const r = runCost([agent]);
+  near(r.included, 4);
+  near(r.metered, 7.5);
+  assert.deepEqual(sumModels([agent]).map((m) => m.kind), ["claude", "agy"]);
+  near(costByBilling(models, { agy: "subscription" }).included, 11.5);
+  // A model without a kind (an older status.json) takes its agent's.
+  near(runCost([{ name: "a", kind: "agy", models: [{ model: "gemini-4-hydrogen-low", output: 1e6 }] }]).metered, 7.5);
+});
+
 test("money format", () => {
   assert.equal(money(4.2), "≈ $4.20");
   assert.equal(money(0.004), "≈ <$0.01");
   assert.equal(money(0.01), "≈ $0.01");
   assert.equal(money(0), "≈ $0.00");
   assert.equal(money(99.994), "≈ $99.99");
+  assert.equal(money(99.996), "≈ $100");
   assert.equal(money(142.4), "≈ $142");
   assert.equal(money(100), "≈ $100");
   assert.equal(money(null), "—");

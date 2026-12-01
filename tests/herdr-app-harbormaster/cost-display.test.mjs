@@ -24,7 +24,7 @@ beforeEach(() => resetShared());
 test("tokensOf keeps each agent's kind and models, and null for an older count", () => {
   const tk = tokensOf(status([agent("orchestrator", "claude", [M("claude-opus-5-5", 1000, 0)]), agent("impl-x", null, null)]));
   assert.equal(tk.byAgent[0].kind, "claude");
-  assert.deepEqual(tk.byAgent[0].models, [{ model: "claude-opus-5-5", input: 1000, output: 0, cache_read: 0, cache_write: 0 }]);
+  assert.deepEqual(tk.byAgent[0].models, [{ kind: null, model: "claude-opus-5-5", input: 1000, output: 0, cache_read: 0, cache_write: 0 }]);
   assert.equal(tk.byAgent[1].kind, null);
   assert.equal(tk.byAgent[1].models, null);
 });

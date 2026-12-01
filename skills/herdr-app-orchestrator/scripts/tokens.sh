@@ -59,10 +59,10 @@
 #
 # Writes (or prints) status.json's `tokens`: {total, input, output, cache_read,
 # cache_write, by_agent: [{name, kind, total, input, output, cache_read, cache_write,
-# models: [{model, input, output, cache_read, cache_write}]}], updated}, the orchestrator
+# models: [{kind, model, input, output, cache_read, cache_write}]}], updated}, the orchestrator
 # first, then agents by size. `kind` is the program whose session files the counts came
 # from (claude, pi, opencode, agy; copilot sessions are not counted; the one with most tokens if a name has two,
-# null if unknown). `models` splits the agent's four counts by the model of each response, largest
+# null if unknown). `models` splits the agent's four counts by the kind and model of each response, largest
 # first, so an agent that switched models counts each response for its own; they sum to the
 # agent's counts. A model is as the source names it: Claude Code's message.model, pi's
 # "<provider>/<model>", opencode's "<providerID>/<modelID>" and agy's PLANNER_RESPONSE model; null when the source gives
@@ -458,7 +458,7 @@ tokens=$(awk -F'\t' '
          | ($g | group_by(.kind) | map({kind: .[0].kind, total: sum(.total)}) | sort_by(-.total) | .[0].kind) as $kind
          | {name: $g[0].name, kind: $kind, total: sum(.total), input: sum(.input), output: sum(.output),
             cache_read: sum(.cache_read), cache_write: sum(.cache_write),
-            models: ($g | group_by(.model) | map({model: .[0].model, input: sum(.input), output: sum(.output),
+            models: ($g | group_by([.kind, .model]) | map({kind: .[0].kind, model: .[0].model, input: sum(.input), output: sum(.output),
                        cache_read: sum(.cache_read), cache_write: sum(.cache_write)})
                      | sort_by(-(.input + .output + .cache_read + .cache_write)))})
        | sort_by(if .name == "orchestrator" then 0 else 1 end, -.total)),

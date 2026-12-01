@@ -517,6 +517,19 @@ test("weekOf: metered and included sums, billing overrides move a run between th
   assert.equal(weekOf([old], NOW).metered, null);
 });
 
+test("weekOf: tokens on unpriced models are summed in unknown", () => {
+  const NOW = Date.parse("2026-11-18T12:00:00Z");
+  const at = new Date(NOW - 86400000).toISOString();
+  const r = { ...histRun([M("pi", "claude-opus-5-5", 1e6, 0), M("pi", "lab/local", 300, 0), M("pi", "ollama/x", 200, 0)]), started: at };
+  assert.equal(weekOf([r, r], NOW).unknown, 1000);
+  assert.equal(weekOf([{ ...histRun(null), started: at }], NOW).unknown, 0);
+});
+
+test("cost: a live run's models keep their own kind over the agent's", () => {
+  const live = { key: "k", dir: "/r/l", tokens: { total: 3, byAgent: [{ kind: "claude", models: [{ kind: "agy", model: "gemini-4-hydrogen-low", output: 1e6 }] }] } };
+  assert.equal(summaryOf(live, null, null).tokens.models[0].kind, "agy");
+});
+
 test("setBilling writes only harbormaster.billing and drops a choice equal to the default", async () => {
   const { setBilling, billingOverrides } = await import("../../herdr-app/mods/harbormaster/tracking.js");
   const { shared, resetShared } = await import("herdr");

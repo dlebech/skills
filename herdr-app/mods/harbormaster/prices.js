@@ -10,8 +10,17 @@
 //                                 -> {usd, unknown}: usd sums the priced models (null when none could be priced);
 //                                    unknown is the tokens of the unpriced ones (all four kinds added)
 //   DEFAULT_BILLING, billingOf(kind, overrides) -> "metered" | "subscription"
-//   runCost(by_agent, overrides)  -> {metered, included, unknown, perAgent: [{name, kind, billing, usd, models}]}
-//   money(usd)                    -> "≈ $4.20" | "≈ <$0.01" | "≈ $142" | "—"
+//   costByBilling(models, overrides)
+//                                 -> {metered, included, unknown}: models each carry their `kind`; metered and included
+//                                    are USD sums by that kind's billing (null when none of that billing could be priced)
+//   runCost(by_agent, overrides)  -> costByBilling's result plus perAgent: [{name, kind, billing, usd, unknown, models}];
+//                                    a model's own kind wins over its agent's
+//   sumModels(by_agent)           -> the run's models summed by (kind, model), or null when no agent has models
+//   sumByKind(models)             -> the same for a flat list of models that each carry a kind
+//   money(usd)                    -> "≈ $4.20" | "≈ $0.00" | "≈ <$0.01" | "≈ $142" | "—"
+// Display text, shared by the run pane, the run card and Stats (below the pricing code):
+//   ESTIMATE_NOTE; costHeadline(runCost) -> {text, tip}; agentCost(perAgent entry) -> {text, model, tip};
+//   cardCost(runCost) -> the run card's metered figure or null
 
 export const PRICES_CHECKED = "2026-12-01";
 
@@ -20,8 +29,8 @@ const OPENAI = "https://developers.openai.com/api/docs/pricing";
 const GEMINI = "https://aistudio.google.com/docs/pricing";
 const ANTIGRAVITY = "https://antigravity.google/docs/models/";
 
-// Claude: cache_write is the 1-hour cache-write price (2x input), per the user's decision; the
-// 5-minute price (1.25x) is not used. cache_read as listed. Claude Haiku 5.5 is priced at its
+// Claude: cache_write is the 1-hour cache-write price (2x input), an upper bound, since no 5-minute/1-hour
+// split is stored (the 5-minute price, 1.25x, would be lower). cache_read as listed. Claude Haiku 5.5 is priced at its
 // "prompts up to 100,000 tokens" row. Ids are the API ids without a date suffix.
 const claude = (ids, input, cache_write, cache_read, output) => ({ ids, input, output, cache_read, cache_write, source: ANTHROPIC });
 // OpenAI charges no separate cache write (cache_write 0). A "-" cached price on the page (pro
@@ -83,7 +92,6 @@ export const PRICES = [
 // and Antigravity's model list names the same four codenames (ANTIGRAVITY), so the level is dropped and the
 // codename's row used. No page states this mapping in so many words; it is by name.
 const AGY_LEVEL = /^(gemini-4-[a-z]+)-(minimal|low|medium|high|xhigh)$/;
-const AGY_SOURCE = ANTIGRAVITY;
 
 const BY_ID = new Map();
 for (const row of PRICES) for (const id of row.ids) BY_ID.set(id, row);
@@ -116,7 +124,7 @@ export function priceOf(model) {
   if (!row) {
     const m = AGY_LEVEL.exec(id);
     const base = m && BY_ID.get(m[1]);
-    if (base) return { ...base, source: AGY_SOURCE };
+    if (base) return { ...base, source: ANTIGRAVITY };
     // A dated OpenAI id (gpt-5.4-2026-03-05) is its undated model.
     row = BY_ID.get(id.replace(/-\d{4}-\d{2}-\d{2}$/, ""));
   }
@@ -132,13 +140,14 @@ function modelUsd(m) {
   return (n(m.input) * p.input + n(m.output) * p.output + n(m.cache_read) * p.cache_read + n(m.cache_write) * p.cache_write) / 1e6;
 }
 
-const tokensOf = (m) => n(m && m.input) + n(m && m.output) + n(m && m.cache_read) + n(m && m.cache_write);
+// The four token counts of one model row added.
+const tokenSum = (m) => n(m && m.input) + n(m && m.output) + n(m && m.cache_read) + n(m && m.cache_write);
 
 export function costOf(models) {
   let usd = null, unknown = 0;
   for (const m of Array.isArray(models) ? models : []) {
     const u = modelUsd(m);
-    if (u == null) unknown += tokensOf(m);
+    if (u == null) unknown += tokenSum(m);
     else usd = (usd || 0) + u;
   }
   return { usd, unknown };
@@ -152,51 +161,56 @@ export function billingOf(kind, overrides) {
   return (kind != null && Object.hasOwn(DEFAULT_BILLING, kind) && DEFAULT_BILLING[kind]) || "metered";
 }
 
-// by_agent is status.json tokens.by_agent. An agent without models (an older status.json) has usd null.
-// metered and included are USD sums (null when no agent of that billing could be priced); unknown is the
-// tokens of unpriced models across the run.
-export function runCost(byAgent, overrides) {
-  const out = { metered: null, included: null, unknown: 0, perAgent: [] };
-  for (const a of Array.isArray(byAgent) ? byAgent : []) {
-    const kind = (a && a.kind) || null;
-    const billing = billingOf(kind, overrides);
-    const models = Array.isArray(a && a.models) ? a.models : null;
-    const c = models ? costOf(models) : { usd: null, unknown: 0 };
+// Costs by billing for models that each carry their `kind` (a model of an agent that used two programs is billed by
+// its own). metered and included are USD sums (null when no model of that billing could be priced); unknown is the
+// tokens of unpriced models.
+export function costByBilling(models, overrides) {
+  const out = { metered: null, included: null, unknown: 0 };
+  const byKind = new Map();
+  for (const m of Array.isArray(models) ? models : []) byKind.set(m.kind ?? null, [...(byKind.get(m.kind ?? null) ?? []), m]);
+  for (const [kind, ms] of byKind) {
+    const c = costOf(ms);
     out.unknown += c.unknown;
-    if (c.usd != null) { const k = billing === "metered" ? "metered" : "included"; out[k] = (out[k] || 0) + c.usd; }
-    out.perAgent.push({ name: a && a.name, kind, billing, usd: c.usd, models: models || [] });
+    if (c.usd != null) { const k = billingOf(kind, overrides) === "metered" ? "metered" : "included"; out[k] = (out[k] || 0) + c.usd; }
   }
   return out;
 }
 
-// The run's models summed by (kind, model), [{kind, model, input, output, cache_read, cache_write}], from
-// agents that carry models (by_agent entries, snake_case or camelCase counts); null when none does (an older
-// status.json), so "no cost known" stays apart from "no tokens".
-export function sumModels(byAgent) {
-  const by = new Map();
-  let any = false;
+// by_agent is status.json tokens.by_agent. An agent without models (an older status.json) has usd null. A model
+// without its own kind (older) takes its agent's. perAgent has each agent's usd and unknown, so display need not price again.
+export function runCost(byAgent, overrides) {
+  const perAgent = [], all = [];
   for (const a of Array.isArray(byAgent) ? byAgent : []) {
-    if (!Array.isArray(a && a.models)) continue;
-    any = true;
-    for (const m of a.models) {
-      const kind = (a.kind ?? m.kind) || null, model = m.model || null;
-      const key = `${kind}\u0000${model}`;
-      const x = by.get(key) ?? { kind, model, input: 0, output: 0, cache_read: 0, cache_write: 0 };
-      x.input += n(m.input); x.output += n(m.output); x.cache_read += n(m.cache_read ?? m.cacheRead); x.cache_write += n(m.cache_write ?? m.cacheWrite);
-      by.set(key, x);
-    }
+    const kind = (a && a.kind) || null;
+    const models = Array.isArray(a && a.models) ? a.models : null;
+    const c = models ? costOf(models.map((m) => ({ ...m, kind: m.kind ?? kind }))) : { usd: null, unknown: 0 };
+    if (models) all.push(...models.map((m) => ({ ...m, kind: m.kind ?? kind })));
+    perAgent.push({ name: a && a.name, kind, billing: billingOf(kind, overrides), usd: c.usd, unknown: c.unknown, models: models || [] });
   }
-  return any ? [...by.values()] : null;
+  return { ...costByBilling(all, overrides), perAgent };
 }
 
-// runCost for a flat list of per-kind models (a history line's tokens.models): {metered, included, unknown},
-// or null without models.
-export function modelsCost(models, overrides) {
+// The models summed by (kind, model): [{kind, model, input, output, cache_read, cache_write}] from a flat list of
+// models that each carry a kind (counts snake_case or camelCase); null for no list.
+export function sumByKind(models) {
   if (!Array.isArray(models)) return null;
-  const kinds = new Map();
-  for (const m of models) kinds.set(m.kind ?? null, [...(kinds.get(m.kind ?? null) ?? []), m]);
-  const { metered, included, unknown } = runCost([...kinds].map(([kind, ms]) => ({ kind, models: ms })), overrides);
-  return { metered, included, unknown };
+  const by = new Map();
+  for (const m of models) {
+    const kind = m.kind || null, model = m.model || null;
+    const key = `${kind}\u0000${model}`;
+    const x = by.get(key) ?? { kind, model, input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    x.input += n(m.input); x.output += n(m.output); x.cache_read += n(m.cache_read ?? m.cacheRead); x.cache_write += n(m.cache_write ?? m.cacheWrite);
+    by.set(key, x);
+  }
+  return [...by.values()];
+}
+
+// A run's models summed by (kind, model) from by_agent entries (status.json or data.js byAgent), each model
+// with its own kind, else its agent's; null when no agent carries models (an older status.json), so "no cost
+// known" stays apart from "no tokens".
+export function sumModels(byAgent) {
+  const withModels = (Array.isArray(byAgent) ? byAgent : []).filter((a) => Array.isArray(a && a.models));
+  return withModels.length ? sumByKind(withModels.flatMap((a) => a.models.map((m) => ({ ...m, kind: m.kind ?? a.kind })))) : null;
 }
 
 export function money(usd) {
@@ -204,8 +218,9 @@ export function money(usd) {
   const v = Number(usd);
   if (v === 0) return "≈ $0.00";
   if (v < 0.01) return "≈ <$0.01";
-  if (v >= 100) return `≈ $${Math.round(v)}`;
-  return `≈ $${v.toFixed(2)}`;
+  const cents = Math.round(v * 100) / 100;
+  if (cents >= 100) return `≈ $${Math.round(v)}`;
+  return `≈ $${cents.toFixed(2)}`;
 }
 
 // ---- Display text shared by the run pane, the run card and Stats ----
@@ -218,10 +233,9 @@ const UNPRICED_NOTE = (tokens) => `${tokens.toLocaleString("en")} tokens on mode
 
 // The model an agent mostly used, "claude-opus-5-5", with "+1" when it used more; null without models.
 // A null model id shows as "—".
-export function modelLabel(models) {
+function modelLabel(models) {
   if (!Array.isArray(models) || models.length === 0) return null;
-  const size = (m) => n(m.input) + n(m.output) + n(m.cache_read) + n(m.cache_write);
-  const top = models.reduce((a, b) => (size(b) > size(a) ? b : a));
+  const top = models.reduce((a, b) => (tokenSum(b) > tokenSum(a) ? b : a));
   return `${top.model || "—"}${models.length > 1 ? ` +${models.length - 1}` : ""}`;
 }
 
@@ -235,15 +249,14 @@ export function costHeadline(rc) {
   return { text, tip: [ESTIMATE_NOTE, hasI && "Included (subscription) agents are covered by their plan; their figure is what the API would charge.", rc.unknown > 0 && UNPRICED_NOTE(rc.unknown)].filter(Boolean).join("\n") };
 }
 
-// One agent's entry of runCost's perAgent: its estimate text ("≈ $4.20", "≈ $6.40 included", "—" for
+// One agent's entry of runCost's perAgent (its usd and unknown are used as priced there): its estimate text ("≈ $4.20", "≈ $6.40 included", "—" for
 // models with no price, null for an agent without models), its model label and its tooltip lines.
 export function agentCost(a) {
   const label = modelLabel(a.models);
   if (label == null) return { text: null, model: null, tip: null };
-  const c = costOf(a.models);
-  const text = c.usd == null ? "—" : a.billing === "subscription" ? `${money(c.usd)} included` : money(c.usd);
+  const text = a.usd == null ? "—" : a.billing === "subscription" ? `${money(a.usd)} included` : money(a.usd);
   const models = a.models.map((m) => m.model || "unknown model").join(", ");
-  const tip = [`Models: ${models}`, c.usd == null ? "No price known for these models." : ESTIMATE_NOTE, c.usd != null && a.billing === "subscription" && SUB_NOTE, c.usd != null && c.unknown > 0 && UNPRICED_NOTE(c.unknown)].filter(Boolean).join("\n");
+  const tip = [`Models: ${models}`, a.usd == null ? "No price known for these models." : ESTIMATE_NOTE, a.usd != null && a.billing === "subscription" && SUB_NOTE, a.usd != null && a.unknown > 0 && UNPRICED_NOTE(a.unknown)].filter(Boolean).join("\n");
   return { text, model: label, tip };
 }
 

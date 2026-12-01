@@ -436,10 +436,10 @@ last one; run `tokens.sh <run-directory>` by hand to see why, which also writes 
 ```json
 {"total": 26222515, "input": 588, "output": 212199, "cache_read": 25133155, "cache_write": 876573,
  "by_agent": [{"name": "orchestrator", "kind": "claude", "total": 8844538, "input": 120, "output": 61000, "cache_read": 8500000, "cache_write": 283418,
-               "models": [{"model": "claude-opus-5-5", "input": 120, "output": 61000, "cache_read": 8500000, "cache_write": 283418}]},
+               "models": [{"kind": "claude", "model": "claude-opus-5-5", "input": 120, "output": 61000, "cache_read": 8500000, "cache_write": 283418}]},
               {"name": "pda-t1", "kind": "opencode", "total": 4690650, "input": 40, "output": 30000, "cache_read": 4600000, "cache_write": 60610,
-               "models": [{"model": "anthropic/claude-sonnet-5-5", "input": 30, "output": 25000, "cache_read": 4000000, "cache_write": 50000},
-                          {"model": "openai/gpt-5", "input": 10, "output": 5000, "cache_read": 600000, "cache_write": 10610}]}],
+               "models": [{"kind": "opencode", "model": "anthropic/claude-sonnet-5-5", "input": 30, "output": 25000, "cache_read": 4000000, "cache_write": 50000},
+                          {"kind": "opencode", "model": "openai/gpt-5", "input": 10, "output": 5000, "cache_read": 600000, "cache_write": 10610}]}],
  "updated": "2026-11-16T09:02:56Z"}
 ```
 
@@ -447,12 +447,12 @@ last one; run `tokens.sh <run-directory>` by hand to see why, which also writes 
 (a count from before that lacks them shows its bar in one colour); `by_agent` lists the
 orchestrator first, then agents by size. Each agent also has `kind`, the program whose session files
 the counts came from (`claude`, `pi`, `opencode`, `agy`; copilot sessions are not counted yet; the one with most tokens if a name has
-sessions of two; `null` if unknown), and `models`, its four counts split by the model of each
+sessions of two; `null` if unknown), and `models`, its four counts split by the kind and model of each
 response, largest first, so an agent that switched models (Claude Code's `/model`) counts each
 response for its own; the four sums over `models` equal the agent's counts. A model is as the source
 names it: Claude Code's `message.model` (its own `<synthetic>` messages, and any response without one,
 are `null`), pi's `<provider>/<model>` from the assistant message, opencode's
-`<providerID>/<modelID>`, agy's `model` on each `PLANNER_RESPONSE`; `null` when unknown. `tokens.sh` holds no prices: Harbormaster prices the
+`<providerID>/<modelID>`, agy's `model` on each `PLANNER_RESPONSE`; `null` when unknown. Each `models` row carries its own `kind`, so a name with sessions of two programs is priced by each row's program, not the agent's. `tokens.sh` holds no prices: Harbormaster prices the
 models at display time. A count from before `models` existed lacks the fields. A count only grows: one lower than the count already in
 `status.json` is never written. What it counts, from the session files on this computer, and only
 messages from orchestrator.json's `started` on (what a session said before the run, or an older run

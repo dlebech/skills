@@ -296,21 +296,24 @@ function agentRow(t, id, a) {
 // each agent kind with how it is billed; clicking a kind flips it between metered and subscription (shared harbormaster.billing).
 function costLines(t, runs, over) {
   const w = weekOf(runs, Date.now(), 7, over);
-  const week = costHeadline({ metered: w.metered, included: w.included, unknown: 0 });
+  const week = costHeadline({ metered: w.metered, included: w.included, unknown: w.unknown });
+  // claude and agy are always listed, so the common subscription kinds can be switched before a run uses them; other kinds
+  // (pi, opencode, ...) appear once a run has used them.
   const kinds = [...new Set(["claude", "agy", ...runs.flatMap((r) => (r.tokens?.models ?? []).map((m) => m.kind)).filter(Boolean)])].sort();
+  const WORDS = { metered: "metered", subscription: "included" };
   const chip = (k) => {
-    const b = billingOf(k, over);
+    const b = billingOf(k, over), other = b === "metered" ? "subscription" : "metered";
     return div().id(`billing-${k}`).cursor_pointer().hover((st) => st.text_color(t.foreground))
-      .tooltip(`${k} is billed ${b === "metered" ? "per token (metered)" : "by your plan (included)"}. Click to switch to ${b === "metered" ? "included" : "metered"}.\nThis decides whether its cost counts as metered or included in the figures.`)
-      .on_click((_e, cx) => { cx.stop_propagation(); setBilling(k, b === "metered" ? "subscription" : "metered"); cx.notify(); })
-      .child(`${k} ${b === "metered" ? "metered" : "included"}`);
+      .tooltip(`${k} is billed ${b === "metered" ? "per token (metered)" : "by your plan (included)"}. Click to switch to ${WORDS[other]}.\nThis decides whether its cost counts as metered or included in the figures.`)
+      .on_click((_e, cx) => { cx.stop_propagation(); setBilling(k, other); cx.notify(); })
+      .child(`${k} ${WORDS[b]}`);
   };
   return v_flex().gap(2).px(8).pb(4)
     .child(div().id("week-cost").text_size(NOTE).text_color(t.dim).tooltip(week.tip ?? ESTIMATE_NOTE)
       .child(`Last 7 days: ${week.text ?? "no cost estimate yet"}`))
     .child(h_flex().id("billing").flex_wrap().gap_x(6).text_size(NOTE).text_color(t.dim)
       .child("Billing:")
-      .children(kinds.flatMap((k, i) => [chip(k), div().child("·")]))
+      .children(kinds.flatMap((k) => [chip(k), div().child("·")]))
       .child(div().id("prices-checked").tooltip(ESTIMATE_NOTE).child(`prices checked ${PRICES_CHECKED}`)));
 }
 

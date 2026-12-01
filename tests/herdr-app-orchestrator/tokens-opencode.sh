@@ -94,7 +94,7 @@ check "by agent" '[["orchestrator",28],["xx-t2",1007],["xx-t1",115],["integratio
 check "rerun is the same" 1154 "$(count .total)"
 check "kind" '["opencode","opencode","opencode","opencode"]' "$(count '[.by_agent[].kind]')"
 check "models of a switching agent, largest first" \
-  '[{"model":"anthropic/claude-sonnet-5-5","input":10,"output":25,"cache_read":30,"cache_write":40},{"model":"openai/gpt-5","input":1,"output":2,"cache_read":3,"cache_write":4}]' \
+  '[{"kind":"opencode","model":"anthropic/claude-sonnet-5-5","input":10,"output":25,"cache_read":30,"cache_write":40},{"kind":"opencode","model":"openai/gpt-5","input":1,"output":2,"cache_read":3,"cache_write":4}]' \
   "$(count '.by_agent[] | select(.name == "xx-t1") | .models')"
 check "v2 model object is provider/id" '["openai/gpt-5"]' "$(count '.by_agent[] | select(.name == "xx-t2") | [.models[].model]')"
 check "models sum to the agent's counts" true "$(count '[.by_agent[] | (.models | map(.input + .output + .cache_read + .cache_write) | add) == .total] | all')"

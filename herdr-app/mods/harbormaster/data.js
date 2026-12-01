@@ -343,7 +343,7 @@ export function tokensOf(x) {
       split: a.cache_read !== undefined,
       // What tokens.sh records for the cost estimate; absent in older status.json. Models stay snake_case, as prices.js reads them.
       kind: a.kind ? String(a.kind) : null,
-      models: Array.isArray(a.models) ? a.models.map((m) => ({ model: m?.model ? String(m.model) : null, input: n(m?.input), output: n(m?.output), cache_read: n(m?.cache_read), cache_write: n(m?.cache_write) })) : null,
+      models: Array.isArray(a.models) ? a.models.map((m) => ({ kind: m?.kind ? String(m.kind) : null, model: m?.model ? String(m.model) : null, input: n(m?.input), output: n(m?.output), cache_read: n(m?.cache_read), cache_write: n(m?.cache_write) })) : null,
     })),
     updated: Date.parse(x.updated ?? "") || null,
   };

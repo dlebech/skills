@@ -54,7 +54,7 @@ t1='.by_agent[] | select(.name == "xx-t1")'
 check "claude total, each response once" 230 "$(count "$t1 | .total")"
 check "claude kind" '"claude"' "$(count "$t1 | .kind")"
 check "claude models: switch, synthetic as null, largest first" \
-  '[{"model":"claude-opus-5-5","input":110,"output":20,"cache_read":30,"cache_write":40},{"model":null,"input":5,"output":5,"cache_read":5,"cache_write":5},{"model":"claude-sonnet-5-5","input":1,"output":2,"cache_read":3,"cache_write":4}]' \
+  '[{"kind":"claude","model":"claude-opus-5-5","input":110,"output":20,"cache_read":30,"cache_write":40},{"kind":"claude","model":null,"input":5,"output":5,"cache_read":5,"cache_write":5},{"kind":"claude","model":"claude-sonnet-5-5","input":1,"output":2,"cache_read":3,"cache_write":4}]' \
   "$(count "$t1 | .models")"
 t2='.by_agent[] | select(.name == "xx-t2")'
 check "pi kind" '"pi"' "$(count "$t2 | .kind")"
@@ -76,6 +76,6 @@ check "and the total is unchanged" 305 "$(count .total)"
 for f in "$run"/.tokens/*.tsv; do awk -F'\t' 'BEGIN { OFS = "\t" } { print $1, $3, $4, $5, $6 }' "$f" >"$f.old" && mv "$f.old" "$f"; done
 for f in "$run"/.tokens/*.at; do awk -F'\t' 'BEGIN { OFS = "\t" } { NF = 7; print }' "$f" >"$f.old" && mv "$f.old" "$f"; done
 rm -f "$cdir/s1.jsonl"
-check "old rows of a deleted file still count, model unknown" '[{"model":null,"input":116,"output":27,"cache_read":38,"cache_write":49}]' \
+check "old rows of a deleted file still count, model unknown" '[{"kind":"claude","model":null,"input":116,"output":27,"cache_read":38,"cache_write":49}]' \
   "$(count "$t1 | .models")"
 exit $fail

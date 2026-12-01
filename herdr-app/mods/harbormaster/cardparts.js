@@ -48,16 +48,16 @@ export const withContext = (view, t, id, address, run = null) => (el) => {
   const c = view.contexts?.[address];
   // The card also says what the run costs you: the metered estimate, dim beside the context size, or alone when
   // the context is unknown (a finished run, or one whose orchestrator is gone); the pane's Tokens section has the rest.
-  const cost = !inPane && run?.tokens?.byAgent ? cardCost(runCost(run.tokens.byAgent, billingOverrides())) : null;
+  const metered = run?.tokens?.byAgent ? cardCost(runCost(run.tokens.byAgent, billingOverrides())) : null;
+  const cost = inPane ? null : metered;
   if (!c && !cost) return el;
   return el.child(div().id(`${id}-ctx`).flex_none().text_size(T(10.5, "meta")).text_color(t.dim)
     .child([c && `${inPane ? "ctx " : ""}${tokenText(c.tokens)}`, cost].filter(Boolean).join(" · "))
-    .tooltip(contextTip(view, address, run)));
+    .tooltip(contextTip(view, address, run, metered)));
 };
 
 // What withContext's hover says: the context size, and for an orchestrator the run's total; null without either.
-const contextTip = (view, address, run = null) => {
-  const metered = run?.tokens?.byAgent ? cardCost(runCost(run.tokens.byAgent, billingOverrides())) : null;
+const contextTip = (view, address, run, metered) => {
   const c = view.contexts?.[address];
   return [c && `Context: ${c.tokens.toLocaleString("en")} tokens${c.model ? ` (${c.model})` : ""}, as of its last turn`,
     run?.tokens && `Run total: ${tokenHeadline(run.tokens)} (${run.tokens.total.toLocaleString("en")} in all), all its agents`,

@@ -41,6 +41,7 @@ import { workersOf, exactStatus, orchestratorState } from "./live.js";
 const STEPS_KEY = "harbormaster.steps";
 const CI_KEY = "harbormaster.ci";
 const FLOWS_KEY = "harbormaster.reviewFlows";
+const BILLING_KEY = "harbormaster.billing";
 const AGENTS_KEY = "harbormaster.agents";
 export const CI_KEEP = 20;
 const PROBE_EVERY = 60000;
@@ -266,7 +267,7 @@ export const reviewFlows = () => shared(FLOWS_KEY) ?? {};
 
 // How the user has set each agent kind's billing, {[kind]: "metered"|"subscription"}, in shared state
 // harbormaster.billing; prices.js billingOf falls back to its defaults for a kind not in it.
-export const billingOverrides = () => { const o = shared("harbormaster.billing"); return o && typeof o === "object" ? o : {}; };
+export const billingOverrides = () => { const o = shared(BILLING_KEY); return o && typeof o === "object" ? o : {}; };
 
 // Flips a kind's billing to `billing` ("metered" | "subscription"), writing only harbormaster.billing; a choice equal to the
 // kind's default (prices.js billingOf without overrides) removes the override. Returns the new store.
@@ -275,7 +276,7 @@ export function setBilling(kind, billing) {
   const next = { ...billingOverrides() };
   if (billing === billingOf(kind, null)) delete next[kind];
   else if (billing === "metered" || billing === "subscription") next[kind] = billing;
-  setShared("harbormaster.billing", next);
+  setShared(BILLING_KEY, next);
   return next;
 }
 
