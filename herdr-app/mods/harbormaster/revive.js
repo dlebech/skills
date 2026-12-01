@@ -30,6 +30,7 @@ export const RESUME = {
   claude: ["claude", "--resume"],
   pi: ["pi", "--session"],
   opencode: ["opencode", "--session"],
+  agy: ["agy", "--resume"],
   copilot: ["copilot", "--resume="],
 };
 
@@ -105,6 +106,7 @@ case $kind in
   claude) cmd="claude --resume $id" ;;
   pi) cmd="pi --session $id" ;;
   opencode) cmd="opencode --session $id" ;;
+  agy) cmd="agy --resume $id" ;;
   copilot) cmd="copilot --resume=$id" ;;
   *) echo nosession; exit 0 ;;
 esac

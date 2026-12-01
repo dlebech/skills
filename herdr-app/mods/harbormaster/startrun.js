@@ -23,6 +23,7 @@ export const AGENTS = [
   { id: "claude", label: "Claude Code" },
   { id: "pi", label: "pi" },
   { id: "opencode", label: "opencode" },
+  { id: "agy", label: "Antigravity" },
   { id: "codex", label: "Codex", tip: "Untested with the orchestrator" },
 ];
 // The command that starts an agent in a tab (start-agent.sh does the same). Codex without --no-daemon
@@ -69,7 +70,7 @@ const LINE_ROLES = ["orchestrator", ...ROLES];
 // run's agent, or `<agent>:<model>` for another agent (`implementer=opencode:lab/qwen3`), or an agent alone.
 export const profileText = (p) => [...LINE_ROLES.filter((r) => p[r]).map((r) => `${r}=${p[r]}`), `autonomy=${p.autonomy}`].join(" ");
 
-const AGENT_IDS = new Set(["claude", "pi", "opencode", "codex"]);
+const AGENT_IDS = new Set(AGENTS.map((a) => a.id));
 
 // A role's value → {kind, model}: "opencode:lab/x" → opencode's lab/x; "pi" → pi's default;
 // anything else a model of the run's agent (a "/" is a provider, as in opencode/big-pickle, never an agent).
@@ -142,6 +143,11 @@ export const parsePiModels = (text) => String(text).split("\n").slice(1).map((l)
 // `opencode models`: one id per line.
 export const parseOpencodeModels = (text) => String(text).split("\n").map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
 
+// `agy models`: "<id>  <name>" per line, after "Fetching…" progress drawn with \r and ANSI escapes.
+// A model line is an id, then a tab or two spaces, then its name: "Fetching…" has neither.
+export const parseAgyModels = (text) => String(text).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/[\r\n]+/)
+  .map((l) => /^([a-z0-9][\w.-]*)(?:\t|\s{2,})\S/i.exec(l.trim())?.[1]).filter(Boolean);
+
 // Reads the line back over `base`; a part it cannot read leaves the base's, and says so.
 export function parseProfile(text, base = DEFAULT_PROFILE) {
   const p = { ...base }, bad = [];
@@ -168,9 +174,9 @@ const reviewPart = (p) => Object.fromEntries(["orchestrator", "reviewer", "auton
 // The profile the dialog prefills for a kind and agent, from the remembered prefs.
 export const prefillProfile = (prefs, kind, agent) => profileFor(kind, lastProfile(prefs, agent), agent, lastReviewProfile(prefs, agent));
 
-// How each agent runs a skill: Claude Code by its slash command, pi by /skill:, the others asked in words.
+// How each agent runs a skill: Claude Code and Antigravity by their slash command, pi by /skill:, the others asked in words.
 export function skillPrompt(agent, skill, args) {
-  if (agent === "claude") return `/${skill} ${args}`;
+  if (agent === "claude" || agent === "agy") return `/${skill} ${args}`;
   if (agent === "pi") return `/skill:${skill} ${args}`;
   return `Use the ${skill} skill with these arguments: ${args}`;
 }
@@ -215,8 +221,11 @@ export function runAgentName(repo, kind, input, now = Date.now()) {
 
 // The start-agent.sh arguments: a new tab in the repository's own space, no parent (the run must
 // outlive whoever started it, here nobody), the role that lets runs.sh list it until it has a run directory.
+// agy takes its task by `hc send`, not on its command line, so its folder-trust prompt would stop the run
+// before the task arrives. Picking the folder and pressing Start counts as trusting it, so agy gets
+// --accept-trust (agy saves the answer, which is what lets Revive start without the prompt later).
 export function startArgs({ name, cwd, taskFile, spaceId, kind = "claude", model = "" }) {
-  return ["--name", name, "--cwd", cwd, "--kind", kind, ...(model ? ["--model", model] : []), "--task-file", taskFile, "--no-parent",
+  return ["--name", name, "--cwd", cwd, "--kind", kind, ...(model ? ["--model", model] : []), ...(kind === "agy" ? ["--accept-trust"] : []), "--task-file", taskFile, "--no-parent",
     "--label", "role=orchestrator", "--label", `herdr.space=${spaceId}`, "--label", `herdr.tab=tb-${name}`];
 }
 
@@ -246,7 +255,7 @@ export function startOutcome(code, stdout, stderr) {
   const [word, address] = String(stdout).trim().split(/\s+/);
   if (code === 0 && word === "started") return { ok: true, address };
   const calm = {
-    trust: "Claude Code asks to trust the folder: answer it in the new tab",
+    trust: "The agent asks to trust the folder: answer it in the new tab",
     blocked: "A dialog is open in the new tab: answer it there",
     unconfirmed: "It started, but did not take the task: look in the new tab",
     exited: "The agent exited while starting: look in the new tab",

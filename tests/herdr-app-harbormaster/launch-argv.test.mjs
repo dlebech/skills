@@ -17,6 +17,8 @@ test("IN_SHELL is in-shell.sh without its comments", () => {
 
 test("launchArgv wraps each kind's command, its arguments kept", () => {
   assert.deepEqual(launchArgv("claude"), ["sh", "-c", IN_SHELL, "sh", "claude"]);
+  // Resume starts a bare agy: no --settings, so the folder must already be trusted for good (start-agent.sh leaves an orchestrator's trust to the prompt).
+  assert.deepEqual(launchArgv("agy").slice(4), ["agy"]);
   assert.deepEqual(launchArgv("codex").slice(4), ["codex", "--no-daemon"]);
   assert.deepEqual(launchArgv("copilot", () => "u-1").slice(4), ["copilot", "--session-id=u-1"]);
 });

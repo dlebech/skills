@@ -19,6 +19,8 @@
 #                 whose header names that folder and that started after its terminal did.
 #                 opencode likewise: the earliest session in its folder created after its
 #                 terminal, with that session's sub-sessions.
+#                agy likewise: the earliest top-level conversation of its folder in
+#                conversation_summaries.db, by its transcript's first created_at.
 #                 Any other kind (copilot): the session its command line names
 #                 (--session-id, --session or --resume), recorded under the run's kind.
 #   agents        every session in the run's worktrees, <worktrees>/<repo>/<prefix>-*
@@ -54,9 +56,9 @@
 # cache_write, by_agent: [{name, total, input, output, cache_read, cache_write}], updated}, the orchestrator first, then agents
 # by size. Exits 1, writing nothing, when the count failed.
 #
-# CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR, OPENCODE_DATA_DIR and HERDR_WORKTREES_ROOT move
+# CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR, OPENCODE_DATA_DIR, AGY_DATA_DIR and HERDR_WORKTREES_ROOT move
 # where it looks, for tests; they default to ~/.claude, ~/.pi/agent,
-# ~/.local/share/opencode and ~/.herdr/worktrees.
+# ~/.local/share/opencode, ~/.gemini/antigravity-cli and ~/.herdr/worktrees.
 set -u
 . "$(dirname "$0")/lib.sh"
 
@@ -69,6 +71,7 @@ claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 pi=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
 opencode=${OPENCODE_DATA_DIR:-$HOME/.local/share/opencode}
 oc_usage=$(dirname "$0")/opencode-usage.py
+agy=${AGY_DATA_DIR:-$HOME/.gemini/antigravity-cli}
 worktrees=${HERDR_WORKTREES_ROOT:-$HOME/.herdr/worktrees}
 cache=$dir/.tokens
 mkdir -p "$cache" || exit 1
@@ -96,6 +99,38 @@ opencode_usage() {
   python3 "$oc_usage" "$1" "$opencode" "${@:2}"
 }
 
+# agy_first <folder> <created ms>: the id of the earliest top-level Antigravity conversation of the
+# folder that began at or after the terminal. The summaries database has no creation time and its
+# last_user_input_time moves with every later prompt (each hc message an orchestrator gets), so the
+# start is the first created_at of brain/<id>/.system_generated/logs/transcript.jsonl; only a
+# conversation without a transcript yet falls back to last_user_input_time. Read-only.
+agy_first() {
+  [ -e "$agy/conversation_summaries.db" ] && command -v python3 >/dev/null || return 0
+  python3 - "$agy/conversation_summaries.db" "$1" "$2" 2>/dev/null <<'PY'
+import json, os, re, sqlite3, sys
+from datetime import datetime
+path, cwd, created = sys.argv[1], sys.argv[2], int(sys.argv[3] or 0)
+brain = os.path.join(os.path.dirname(path), "brain")
+db = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+def ms(t):  # "2026-12-01 13:33:15.73064413+00:00": the fraction runs to nanoseconds, fromisoformat takes six digits
+    m = re.match(r"(\S+ [\d:]+)(?:\.(\d{1,6})\d*)?(Z|[+-]\d\d:\d\d)?", t)
+    d = datetime.fromisoformat("%s.%s%s" % (m.group(1), (m.group(2) or "0").ljust(6, "0"), "+00:00" if m.group(3) in (None, "Z") else m.group(3)))
+    return d.timestamp() * 1000
+def started(i, last):  # the transcript's first created_at, at second precision like the terminal's tolerance expects
+    try:
+        with open(os.path.join(brain, i, ".system_generated", "logs", "transcript.jsonl")) as f:
+            return ms(json.loads(f.readline())["created_at"].replace("T", " "))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ms(last)
+rows = db.execute("select conversation_id, last_user_input_time from conversation_summaries where parent_conversation_id = '' "
+                  "and workspace_uris like ?", ('%"file://' + cwd + '"%',)).fetchall()
+found = sorted((started(i, t), i) for i, t in rows)
+found = [f for f in found if f[0] >= created - 999]
+if found:
+    print(found[0][1])
+PY
+}
+
 # Remember the orchestrator's current session.
 touch "$dir/sessions" || exit 1
 if [ -n "$terminal" ] && me=$(hc get "$terminal" --json 2>/dev/null); then
@@ -118,6 +153,10 @@ if [ -n "$terminal" ] && me=$(hc get "$terminal" --json 2>/dev/null); then
       # Like pi: no pid to session map, so the earliest session in its folder that started after its terminal.
       id=$(opencode_usage first "$cwd" "${created:-0}" 2>/dev/null)
       [ -z "$id" ] || entry="opencode $id" ;;
+    antigravity*|agy*)
+      # Like opencode: no pid to session map, so the earliest conversation in its folder that started after its terminal.
+      id=$(agy_first "$cwd" "${created:-0}" 2>/dev/null)
+      [ -z "$id" ] || entry="agy $id" ;;
   esac
   # Any other kind: the session its command line names (--session-id, --session or --resume,
   # with the id after it or after "="), as start-agent.sh starts copilot, under the run's kind.
@@ -128,7 +167,7 @@ if [ -n "$terminal" ] && me=$(hc get "$terminal" --json 2>/dev/null); then
         elif ($a[$i] | test("^--(session-id|session|resume)=")) then ($a[$i] | sub("^[^=]*="; ""))
         else empty end | select(. != null and . != "")] | last // empty' <<<"$me" 2>/dev/null)
     # Not for the kinds found above: a claude whose pid file is missing would record an old --resume id.
-    case $okind in claude|pi|opencode|"") ;; *) [ -z "$sid" ] || entry="$okind $sid" ;; esac
+    case $okind in claude|pi|opencode|agy|"") ;; *) [ -z "$sid" ] || entry="$okind $sid" ;; esac
   fi
   [ -z "$entry" ] || grep -qxF -e "$entry" "$dir/sessions" || echo "$entry" >>"$dir/sessions" || exit 1
 fi

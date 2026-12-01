@@ -19,27 +19,35 @@
 # what ~/.bashrc sets up (nvm's node and npx, an installer's PATH), not only herdr-core's
 # environment. It is still the terminal's root program, and its terminal ends when it exits.
 #
-#   --kind     claude, pi or opencode (tested), codex or copilot (untested), or any
+#   --kind     claude, agy, pi or opencode (tested), codex or copilot (untested), or any
 #              program. copilot starts on a session id of its own (--session-id), so it
 #              can be resumed
-#   --model    claude: sonnet; pi: provider/id; opencode: provider/id
-#   --shared   claude only: allow reading and writing this absolute directory
-#              without a permission prompt. Claude is also allowed `hc send`, so
-#              it can report; other kinds have no such restriction
+#   --model    claude: sonnet; pi: provider/id; opencode: provider/id; agy: a model name, e.g. gemini-4-hydrogen-medium
+#   --shared   claude and agy: allow reading and writing this absolute directory
+#              without a permission prompt (agy: --add-dir). Both are also allowed
+#              `hc send`, so they can report; other kinds have no such restriction
 #   --allow    claude only: one more permission rule for its `permissions.allow`,
-#              repeatable, e.g. --allow 'Bash(git add:*)'. Other kinds ignore it
+#              repeatable, e.g. --allow 'Bash(git add:*)'. Other kinds, agy too
+#              (its rules are command(<prefix>), not Claude's syntax), ignore it
 #              (with one warning)
-#   --print-settings   claude only: print the --settings JSON and exit, starting nothing
+#   --print-settings   claude and agy: print the --settings JSON and exit, starting
+#              nothing. With --shared, agy's settings trust --cwd for the session, so a trust
+#              prompt (and its permanent entry in agy's settings.json) does not come up.
+#              Without it (an orchestrator) agy's own trust prompt appears and is saved.
+#              agy merges --settings into the user's settings.json according to its
+#              binary (MergeCliSettings); not verified for nested `permissions`, so a
+#              user's own allow/ask/deny lists may not survive for the session
 #   --arg      one extra argument for the agent, repeatable, e.g. --arg --auto
 #   --no-parent        an independent agent, not this terminal's child (a run's
 #              orchestrator, which must outlive the captain that started it)
-#   --accept-trust     answer Claude Code's folder trust prompt with "Yes". Pass it
-#              only for a folder the user said to trust. Also resumes a start
-#              that stopped at the prompt, under the same name
+#   --accept-trust     answer a folder trust prompt (Claude Code, agy) with "Yes".
+#              Pass it only for a folder the user said to trust. Also resumes a
+#              start that stopped at the prompt, under the same name
 #
 # Claude Code's trust prompt reports no status, and hc send is not refused there:
-# its Enter would pick the default, "No, exit". So this never sends until the
-# agent has reported.
+# its Enter would pick the default, "No, exit". agy's reports blocked ("Trust
+# this folder?") with "Yes" selected, where hc send is refused; Enter accepts
+# it. So this never sends until the agent reports ready.
 #
 # Prints one line:
 #   started <address>      it took the task (exit 0)
@@ -95,6 +103,21 @@ case $kind in
     [ -z "$print_settings" ] || { echo "$settings"; exit 0; }
     argv+=(--settings "$settings")
     prompt_arg=1 ;;
+  agy)
+    # --add-dir brings the shared folder into the workspace, so writing there needs no approval.
+    # --settings is for this session only; the user's own settings.json is never touched.
+    # permissions.allow takes command(<prefix>).
+    settings=$(jq -cn '{permissions: {allow: ["command(hc send)"]}}')
+    # Only task agents (--shared) get their worktree trusted this way, instead of through a prompt
+    # whose answer agy saves for good (trustedWorkspaces would grow with every worktree). An
+    # orchestrator's folder is trusted the normal, saved way (trust outcome / --accept-trust), so
+    # a later revive (agy --resume, which passes no --settings) does not stop at the prompt again.
+    if [ -n "$shared" ]; then
+      abs_cwd=$(cd "$cwd" 2>/dev/null && pwd) || abs_cwd=$cwd
+      settings=$(jq -c --arg cwd "$abs_cwd" '{trustedWorkspaces: [$cwd]} + .' <<<"$settings")
+    fi
+    [ -z "$print_settings" ] || { echo "$settings"; exit 0; }
+    argv=("$bin" ${model:+--model "$model"} ${shared:+--add-dir "$shared"} --settings "$settings") ;;
   pi) argv=("$bin" ${model:+--model "$model"}) ;;
   opencode)
     argv=("$bin")
@@ -116,7 +139,6 @@ argv+=(${extra[@]+"${extra[@]}"})
 [ -z "$prompt_arg" ] || argv+=(-- "$task")
 argv=("$(cd "$(dirname "$0")" && pwd)/in-shell.sh" "${argv[@]}")
 
-status() { hc get "$name" --json 2>/dev/null | jq -r '.status.state // empty'; }
 state() { hc get "$name" --json 2>/dev/null | jq -r '.state // "gone"'; }
 trust_prompt() { hc read "$name" --lines 0 2>/dev/null | grep -qE 'trust this folder|Do you trust'; }
 
@@ -127,20 +149,45 @@ fi
 address=$(hc get "$name" --json | jq -r .address) || exit 1
 
 deadline=$((SECONDS + ready_wait))
+trust_answered=
 while :; do
-  [ "$(state)" = live ] || { echo "exited $address"; exit 7; }
-  current=$(status)
+  info=$(hc get "$name" --json 2>/dev/null)
+  [ "$(jq -r '.state // "gone"' <<<"$info")" = live ] || { echo "exited $address"; exit 7; }
+  current=$(jq -r '.status.state // empty' <<<"$info")
+  app=$(jq -r '.status.app // empty' <<<"$info")
+  msg=$(jq -r '.status.msg // empty' <<<"$info")
+  is_trust=
   case $current in
-    blocked) echo "blocked $address"; exit 5 ;;
-    "") ;;
+    blocked)
+      if [ "$msg" = "Trust this folder?" ] || trust_prompt; then
+        is_trust=1
+      else
+        echo "blocked $address"; exit 5
+      fi ;;
+    "")
+      if trust_prompt; then is_trust=1; fi ;;
     *) break ;;
   esac
-  if trust_prompt; then
+  if [ -n "$is_trust" ]; then
     [ -n "$accept_trust" ] || { echo "trust $address"; exit 4; }
-    hc keys "$name" down enter >/dev/null || exit 1
+    if [ -z "$trust_answered" ]; then
+      if [ "$kind" = agy ] || [ "$app" = antigravity ] || [ "$msg" = "Trust this folder?" ]; then
+        hc keys "$name" enter >/dev/null || exit 1
+      else
+        hc keys "$name" down enter >/dev/null || exit 1
+      fi
+      trust_answered=1
+    fi
+  else
+    trust_answered=
   fi
   [ "$SECONDS" -lt "$deadline" ] || { echo "timeout $address"; exit 8; }
-  hc wait "$name" --timeout 3 >/dev/null 2>&1
+  if [ -n "$is_trust" ] && [ "$current" = blocked ]; then
+    # hc wait returns at once while blocked, so pause instead of spinning or resending.
+    sleep 0.2
+  else
+    hc wait "$name" --timeout 3 >/dev/null 2>&1
+  fi
 done
 
 # Claude Code took the task at launch, also when this resumes a start that stopped

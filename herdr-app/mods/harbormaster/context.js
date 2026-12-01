@@ -8,6 +8,15 @@
 //                ~/.local/share/opencode/opencode.db (read-only, with python3; a second
 //                opencode in the same folder can be mistaken for it). The terminal's app is
 //                taken to be named opencode*: check `hc get` on one if it does not show.
+//   agy          the earliest top-level conversation whose workspace is the terminal's folder and that
+//                began at or after the terminal (its transcript's first created_at; the newest when
+//                none did) in ~/.gemini/antigravity-cli/conversation_summaries.db (read-only, with
+//                python3), and the last PLANNER_RESPONSE in the last 4 MB of its
+//                brain/<id>/.system_generated/logs/transcript.jsonl:
+//                {"type":"PLANNER_RESPONSE","model":"gemini-4-hydrogen-high","input_tokens":11753,
+//                "cache_read_tokens":0,"output_tokens":346,...}; tokens are those three added.
+//                The terminal's app is
+//                `antigravity` in hc; antigravity* and agy* are both accepted.
 // Other programs show nothing until a case is added below.
 
 import { exec } from "herdr";
@@ -75,6 +84,60 @@ for s, m, where in (("session", "message", "data like '%\"assistant\"%'"), ("ses
             best = (created, n, mod)
 if best:
     print("%s\t%d\t%s" % (a, best[1], best[2]))
+PY
+      ;;
+    antigravity*|agy*)
+      created=$(printf '%s' "$j" | jq -r '.created_ms // 0')
+      python3 - "$a" "$cwd" "$created" 2>/dev/null <<'PY'
+import json, os, re, sqlite3, sys
+from datetime import datetime
+a, cwd, created = sys.argv[1], sys.argv[2], int(sys.argv[3] or 0)
+root = os.environ.get("AGY_DATA_DIR") or os.path.expanduser("~/.gemini/antigravity-cli")
+path = os.path.join(root, "conversation_summaries.db")
+if not os.path.exists(path):
+    sys.exit()
+db = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+def log(i):
+    return os.path.join(root, "brain", i, ".system_generated", "logs", "transcript.jsonl")
+def started(i):  # the transcript's first created_at in ms (the fraction can run to nanoseconds), or None
+    try:
+        with open(log(i)) as f:
+            t = json.loads(f.readline())["created_at"].replace("T", " ")
+        m = re.match(r"(\S+ [\d:]+)(?:\.(\d{1,6})\d*)?(Z|[+-]\d\d:\d\d)?", t)
+        return datetime.fromisoformat("%s.%s%s" % (m.group(1), (m.group(2) or "0").ljust(6, "0"), "+00:00" if m.group(3) in (None, "Z") else m.group(3))).timestamp() * 1000
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+# workspace_uris is a JSON list of file:// URIs; the times are ISO text, which sorts as time.
+rows = [r[0] for r in db.execute("select conversation_id from conversation_summaries where parent_conversation_id = '' "
+                                 "and workspace_uris like ? order by last_modified_time desc", ('%"file://' + cwd + '"%',))]
+# The orchestrator's conversation, as tokens.sh finds it: the earliest that began at or after the terminal
+# (the folder is shared with other agy sessions, whose newer conversations must not win). Without a start
+# time (created 0) all qualify; with none that qualifies, nothing is shown rather than another session's.
+mine = sorted((t, i) for i in rows for t in [started(i)] if t is not None and t >= created - 999)
+row = mine[0][1] if mine else None
+if not row:
+    sys.exit()
+f = log(row)
+best = None
+if os.path.exists(f):
+    with open(f, "rb") as fh:
+        # Only the tail: a long conversation's transcript grows without bound. The first line may be cut.
+        size = os.fstat(fh.fileno()).st_size
+        fh.seek(max(0, size - 4000000))
+        for line in fh.read().splitlines()[1 if size > 4000000 else 0:]:
+            if b'"PLANNER_RESPONSE"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") != "PLANNER_RESPONSE":
+                continue
+            n = sum(int(d.get(k) or 0) for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
+            if n > 0:
+                best = (n, d.get("model") or "")
+if best:
+    print("%s\t%d\t%s" % (a, best[0], best[1]))
 PY
       ;;
   esac

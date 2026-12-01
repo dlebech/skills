@@ -12,7 +12,7 @@ import { AMBER } from "./cardparts.js";
 import { recentFolders, listFolders, matchFolders, literalFolder, tilde, base, newSpaceId, spaceAt, ownId, machineLabel } from "./folders.js";
 import {
   KINDS, DRAFTS, profileText, parseProfile, profileFor, buildPrompt, inputProblem, runAgentName, startArgs,
-  startOutcome, parsePrefs, AGENTS, agentFor, agentLabel, lastProfile, prefillProfile, roleValue, modelProblems, setRole, parsePiModels, parseOpencodeModels, CAPTAIN_PROMPT, captainProblem, captainName, captainArgs, draftsFor, remember, markReviewStarted, clearReviewStarted, reviewStarting,
+  startOutcome, parsePrefs, AGENTS, agentFor, agentLabel, lastProfile, prefillProfile, roleValue, modelProblems, setRole, parsePiModels, parseOpencodeModels, parseAgyModels, CAPTAIN_PROMPT, captainProblem, captainName, captainArgs, draftsFor, remember, markReviewStarted, clearReviewStarted, reviewStarting,
 } from "./startrun.js";
 export { reviewStarting } from "./startrun.js";
 
@@ -63,7 +63,7 @@ export async function installedAgents(on = null) {
 
 // Each installed agent's model list ({opencode: [...], pi: [...]}), so the profile line is checked
 // before a start instead of the orchestrator finding out. Claude Code has no list; one that fails is left out (not checked).
-const LISTS = { opencode: ["models", parseOpencodeModels], pi: ["--list-models", parsePiModels] };
+const LISTS = { opencode: ["models", parseOpencodeModels], pi: ["--list-models", parsePiModels], agy: ["models", parseAgyModels] };
 export async function agentModels(installed, on = null) {
   const out = {};
   await Promise.all(installed.filter((a) => LISTS[a]).map(async (a) => {
