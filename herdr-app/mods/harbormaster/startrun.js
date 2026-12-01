@@ -70,7 +70,7 @@ const LINE_ROLES = ["orchestrator", ...ROLES];
 // run's agent, or `<agent>:<model>` for another agent (`implementer=opencode:lab/qwen3`), or an agent alone.
 export const profileText = (p) => [...LINE_ROLES.filter((r) => p[r]).map((r) => `${r}=${p[r]}`), `autonomy=${p.autonomy}`].join(" ");
 
-const AGENT_IDS = new Set(["claude", "pi", "opencode", "agy", "codex"]);
+const AGENT_IDS = new Set(AGENTS.map((a) => a.id));
 
 // A role's value → {kind, model}: "opencode:lab/x" → opencode's lab/x; "pi" → pi's default;
 // anything else a model of the run's agent (a "/" is a provider, as in opencode/big-pickle, never an agent).

@@ -26,7 +26,7 @@
 #   3b. a parked run stays in runs.sh, marked parked, and the watcher says
 #      nothing about it; a closed one is left out (but not with --all), finished
 #      or not; init-run.sh resuming a run deletes its marker; it records no kind
-#      for a program that reports none, and warns in a linked worktree and in a
+#      for a program that reports none, maps Antigravity (or an agy in the foreground) to agy, and warns in a linked worktree and in a
 #      terminal without a tab;
 #   4. decisions.sh adds, rewords and removes the captain's open decisions;
 #      repo-spaces.sh finds the space;
@@ -130,6 +130,23 @@ check "recorded tab" "$(jq -r .tab_id "$dir/orchestrator.json")" "$tab"
 check "role label" "$(hc get "$fake" --json | jq -r .labels.role)" orchestrator
 check "no kind for a plain program" "$(jq -r '.kind // "none"' "$dir/orchestrator.json")" none
 started=$(jq -r .started "$dir/orchestrator.json")
+# The kind Revive resumes with, from what the terminal reports: a fake hc stands in, since no real
+# terminal reports Antigravity here. It answers "hc get" with $FAKE_ME and ignores the rest.
+mkdir -p "$work/fakebin"
+cat >"$work/fakebin/hc" <<'SCRIPT'
+#!/usr/bin/env bash
+[ "$1" = get ] && { printf '%s\n' "$FAKE_ME"; exit 0; }
+exit 0
+SCRIPT
+chmod +x "$work/fakebin/hc"
+kind_for() { # kind_for <hc get json>: the kind init-run.sh records for a terminal reporting that
+  local r=$work/runs-kind-$RANDOM
+  (cd "$toy" && PATH=$work/fakebin:$PATH HERDR_ORCHESTRATION_ROOT=$r HC_TERMINAL_ID=t0-fake FAKE_ME=$1 \
+    "$orch/init-run.sh" feature/k >/dev/null 2>&1)
+  jq -r '.kind // "none"' "$r"/*/feature-k/orchestrator.json
+}
+check "antigravity is kind agy" "$(kind_for '{"state":"live","status":{"app":"antigravity"}}')" agy
+check "foreground agy is kind agy" "$(kind_for '{"state":"live","foreground":{"name":"agy"}}')" agy
 contains "records the start" "$started" "$(date -u +%Y-%m-%d)T"
 check "tab name, running" "$(tab_name "$tab")" "🐙 feature/x"
 

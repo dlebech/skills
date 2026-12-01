@@ -19,6 +19,8 @@
 #                 whose header names that folder and that started after its terminal did.
 #                 opencode likewise: the earliest session in its folder created after its
 #                 terminal, with that session's sub-sessions.
+#                agy likewise: the earliest top-level conversation of its folder in
+#                conversation_summaries.db, by its transcript's first created_at.
 #                 Any other kind (copilot): the session its command line names
 #                 (--session-id, --session or --resume), recorded under the run's kind.
 #   agents        every session in the run's worktrees, <worktrees>/<repo>/<prefix>-*
@@ -54,9 +56,9 @@
 # cache_write, by_agent: [{name, total, input, output, cache_read, cache_write}], updated}, the orchestrator first, then agents
 # by size. Exits 1, writing nothing, when the count failed.
 #
-# CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR, OPENCODE_DATA_DIR and HERDR_WORKTREES_ROOT move
+# CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR, OPENCODE_DATA_DIR, AGY_DATA_DIR and HERDR_WORKTREES_ROOT move
 # where it looks, for tests; they default to ~/.claude, ~/.pi/agent,
-# ~/.local/share/opencode and ~/.herdr/worktrees.
+# ~/.local/share/opencode, ~/.gemini/antigravity-cli and ~/.herdr/worktrees.
 set -u
 . "$(dirname "$0")/lib.sh"
 
