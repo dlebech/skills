@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { parseMine, outsideRuns, minePrs, nextItems, refreshMine, mineError, QUERY } from "../../herdr-app/mods/harbormaster/mypr.js";
+import { needOf, parseMine, outsideRuns, minePrs, nextItems, refreshMine, mineError, QUERY } from "../../herdr-app/mods/harbormaster/mypr.js";
 import { refreshReviews } from "../../herdr-app/mods/harbormaster/reviews.js";
 
 const fake = fileURLToPath(new URL("./fake-gh.sh", import.meta.url));
@@ -25,6 +25,24 @@ test("without a reviewDecision the standing reviews decide; pending CI is not me
   assert.equal(by[18], "changes requested"); // a change request outweighs bo's approval
   assert.equal(by[19], undefined); // approved, but CI still running: quiet
   assert.equal(by[20], "approved — merge"); // mergeable UNKNOWN right after a push
+});
+
+test("a change request whose reviewer was asked again no longer needs the user", () => {
+  const pr = (extra) => ({ url: "https://github.com/acme/app/pull/30", updatedAt: "2026-11-17T02:00:00Z",
+    commits: { nodes: [{ commit: { committedDate: "2026-11-17T01:30:00Z", statusCheckRollup: { state: "SUCCESS" } } }] },
+    latestOpinionatedReviews: { nodes: [{ author: { login: "kim", __typename: "User" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-17T01:00:00Z" }] },
+    reviews: { nodes: [{ author: { login: "kim", __typename: "User" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-17T01:00:00Z", body: "" }] },
+    ...extra });
+  const again = { reviewRequests: { nodes: [{ requestedReviewer: { __typename: "User", login: "kim" } }] } };
+  assert.equal(needOf(pr({}), "cy")?.reason, "changes requested");
+  assert.equal(needOf(pr({ reviewDecision: "CHANGES_REQUESTED" }), "cy")?.reason, "changes requested");
+  assert.equal(needOf(pr(again), "cy"), null); // no required reviews: kim's request no longer stands
+  assert.equal(needOf(pr({ ...again, reviewDecision: "CHANGES_REQUESTED" }), "cy"), null); // GitHub keeps the decision; kim was asked again
+  // someone else's change request still stands
+  const both = pr({ ...again, reviewDecision: "CHANGES_REQUESTED", latestOpinionatedReviews: { nodes: [
+    { author: { login: "kim", __typename: "User" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-17T01:00:00Z" },
+    { author: { login: "anna", __typename: "User" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-17T01:05:00Z" }] } });
+  assert.equal(needOf(both, "cy")?.reason, "changes requested");
 });
 
 test("a PR in a live or parked run is left out; a closed run's is not", () => {

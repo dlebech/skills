@@ -368,6 +368,26 @@ test("PR reads ask for reviewRequests, and the summary names who is requested", 
   assert.deepEqual([s.sha, s.repo, s.checks.pass], ["abc", "o/r", 1]);
 });
 
+test("a reviewer asked again after a change request no longer stands: the PR waits on them", () => {
+  const s = prSummary({
+    number: 8, state: "OPEN", isDraft: false, url: "https://github.com/o/r/pull/8", author: { login: "me" },
+    reviewDecision: "CHANGES_REQUESTED", reviewRequests: [{ __typename: "User", login: "kim" }],
+    reviews: [{ author: { login: "kim" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-16T11:00:00Z" }],
+  });
+  assert.deepEqual([s.review, s.changesBy, s.requested], ["REVIEW_REQUIRED", [], ["kim"]]);
+  assert.equal(prStep(s, "peer").label, "review from");
+  assert.equal(prStep(s, "self").label, "review proof → merge");
+  // someone else's change request still stands
+  const t = prSummary({
+    number: 9, state: "OPEN", isDraft: false, url: "https://github.com/o/r/pull/9", author: { login: "me" },
+    reviewDecision: "CHANGES_REQUESTED", reviewRequests: [{ __typename: "User", login: "kim" }],
+    reviews: [{ author: { login: "kim" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-16T11:00:00Z" },
+      { author: { login: "anna" }, state: "CHANGES_REQUESTED", submittedAt: "2026-11-16T11:05:00Z" }],
+  });
+  assert.deepEqual([t.review, t.changesBy], ["CHANGES_REQUESTED", ["anna"]]);
+  assert.equal(prStep(t, "peer").label, "changes requested");
+});
+
 // ---- review round 1 ----
 
 test("an open run's PRs are read every 5 minutes, so a few open runs stay within GitHub's rate limits", () => {

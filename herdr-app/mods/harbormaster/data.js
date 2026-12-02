@@ -581,12 +581,13 @@ export function firstFailing(rollup) {
 }
 
 // Each reviewer's standing review, as the GH mod reads it: a later comment doesn't
-// undo an approval or a change request. Leaves out the PR's author and bots.
-function standing(p) {
+// undo an approval or a change request. Leaves out the PR's author and bots, and a reviewer
+// asked again (in `requested`): their review was before the re-request, so it no longer stands.
+function standing(p, requested = []) {
   const by = {};
   for (const r of p.reviews ?? []) {
     const who = r.author?.login;
-    if (!who || who === p.author?.login || who.endsWith("[bot]") || who === "coderabbitai") continue;
+    if (!who || who === p.author?.login || who.endsWith("[bot]") || who === "coderabbitai" || requested.includes(who)) continue;
     if (r.state === "PENDING" || (r.state === "COMMENTED" && by[who] && by[who] !== "COMMENTED")) continue;
     by[who] = r.state;
   }
@@ -630,20 +631,24 @@ async function viewerOf(run) {
 // where the repo requires a review, so the review comes from the reviews themselves,
 // falling back to reviewDecision ("Review needed") when nobody has approved or objected.
 // `requested`: the reviewers asked and yet to answer (a user's login, a team's name);
-// GitHub drops one from reviewRequests once they review. `ci`: when its checks started and,
-// once none is pending, finished (attention.js ciTimes).
+// GitHub drops one from reviewRequests once they review, and puts them back when asked again;
+// their earlier review then no longer stands (standing). GitHub keeps reviewDecision at
+// CHANGES_REQUESTED after such a re-request, so it reads as REVIEW_REQUIRED then.
+// `ci`: when its checks started and, once none is pending, finished (attention.js ciTimes).
 export function prSummary(p, repo, viewer = null) {
-  const { approvedBy, changesBy, reviewedAt } = standing(p);
+  const requested = (p.reviewRequests ?? []).map((r) => r?.login ?? r?.name ?? r?.slug).filter(Boolean);
+  const { approvedBy, changesBy, reviewedAt } = standing(p, requested);
+  const decision = p.reviewDecision === "CHANGES_REQUESTED" && requested.length ? "REVIEW_REQUIRED" : p.reviewDecision || null;
   return {
     number: p.number,
     title: p.title,
     state: p.isDraft && p.state === "OPEN" ? "DRAFT" : p.state,
-    review: changesBy.length ? "CHANGES_REQUESTED" : approvedBy.length ? "APPROVED" : p.reviewDecision || null,
+    review: changesBy.length ? "CHANGES_REQUESTED" : approvedBy.length ? "APPROVED" : decision,
     approvedBy,
     changesBy,
     reviewedAt,
     mine: viewer ? viewerReview(p.reviews, viewer) : null,
-    requested: (p.reviewRequests ?? []).map((r) => r?.login ?? r?.name ?? r?.slug).filter(Boolean),
+    requested,
     checks: checks(p.statusCheckRollup),
     failed: firstFailing(p.statusCheckRollup),
     ci: ciTimes(p.statusCheckRollup),
