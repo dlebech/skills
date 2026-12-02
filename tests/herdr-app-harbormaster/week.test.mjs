@@ -50,7 +50,7 @@ test("weekOf: another agent's agent_wait is its sub-agents' work and stays in ag
 });
 
 test("weekOf: an empty list", () => {
-  assert.deepEqual(weekOf([], NOW), { runs: 0, agentSecs: 0, tokens: 0, metered: null, included: null, unknown: 0, waitedSecs: 0, split: { working: 0, idle: 0, done: 0, parts: [], shown: [], hidden: [] }, untimed: 0 });
+  assert.deepEqual(weekOf([], NOW), { runs: 0, agentSecs: 0, tokens: 0, waitedSecs: 0, split: { working: 0, idle: 0, done: 0, parts: [], shown: [], hidden: [] }, untimed: 0 });
   assert.equal(weekOf(undefined, NOW).runs, 0);
 });
 
@@ -99,10 +99,4 @@ test("weekReads: nothing unless the block was drawn, one read per 30 s, redraws 
   weekReads(view, cx);
   assert.equal(spawns, 1);
   assert.equal(view.weekDrawn, false);
-});
-
-test("weekOf: runs without models add no cost", () => {
-  const w = weekOf([run({ started: ago(1), tokens: { total: 10 } })], NOW);
-  assert.equal(w.metered, null);
-  assert.equal(w.included, null);
 });

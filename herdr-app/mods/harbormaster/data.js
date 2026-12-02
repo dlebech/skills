@@ -332,7 +332,7 @@ function parseRun(machine, chunk) {
 
 // The run's token use, as tokens.sh counted it into status.json: totals and each
 // agent's share (orchestrator first, then by size), or null before the first count.
-export function tokensOf(x) {
+function tokensOf(x) {
   const n = (v) => Number(v) || 0;
   if (!(n(x?.total) > 0)) return null;
   return {
@@ -341,7 +341,8 @@ export function tokensOf(x) {
       name: String(a.name), total: n(a.total), input: n(a.input), output: n(a.output), cacheRead: n(a.cache_read), cacheWrite: n(a.cache_write),
       // A count from before tokens.sh split them has only a total: its bar is all one colour.
       split: a.cache_read !== undefined,
-      // What tokens.sh records for the cost estimate; absent in older status.json. Models stay snake_case, as prices.js reads them.
+      // The agent's kind and per-model split, as tokens.sh records them; absent in older status.json.
+      // Models stay snake_case, as in status.json and the history.
       kind: a.kind ? String(a.kind) : null,
       models: Array.isArray(a.models) ? a.models.map((m) => ({ kind: m?.kind ? String(m.kind) : null, model: m?.model ? String(m.model) : null, input: n(m?.input), output: n(m?.output), cache_read: n(m?.cache_read), cache_write: n(m?.cache_write) })) : null,
     })),

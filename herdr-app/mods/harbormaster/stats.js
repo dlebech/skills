@@ -7,13 +7,11 @@ import { v_flex, h_flex } from "gpui-base";
 import { CATEGORIES, cachedTiming, durationText } from "./timing.js";
 import { resourcesOf, resourceSnapshot, otherProcesses, memText, HOT } from "./resources.js";
 import { summaryOf, mergeRuns, acrossRuns, liveGroups, createSteady, cachedHistory, catTotal, addCats, isRunProp,
-  liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, QUIET_CPU, costOfRun, costCell, weekOf } from "./statsdata.js";
+  liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, QUIET_CPU } from "./statsdata.js";
 import { facts, orchestratorsOf, workersOf, captainOf } from "./live.js";
 import { props } from "herdr";
 import { tokenText, tokenShort, tokenHeadline, tokenDetail } from "./context.js";
 import { runName, typeTag, ago, plural } from "./ui.js";
-import { billingOf, costHeadline, ESTIMATE_NOTE, PRICES_CHECKED } from "./prices.js";
-import { billingOverrides, setBilling } from "./tracking.js";
 
 // Each category's colour, from the theme, so light and dark both work; idle is the track's.
 export const COLOR = {
@@ -169,7 +167,7 @@ function across(view, t, data) {
 // ---- runs ----
 
 // The runs table's columns, shared by its header and rows.
-const COL = { tag: 36, wall: 62, tokens: 104, cost: 84, cpu: 62, mem: 88 };
+const COL = { tag: 36, wall: 62, tokens: 104, cpu: 62, mem: 88 };
 
 function runHeader(t) {
   const h = (w, text) => div().flex_none().w(w).text_right().whitespace_nowrap().child(text);
@@ -179,12 +177,11 @@ function runHeader(t) {
     .child(h(COL.wall, "wall time"))
     .child(div().flex_1().min_w(60).child("where it went"))
     .child(div().id("runs-h-tok").flex_none().w(COL.tokens).text_right().tooltip("Fresh tokens (input, output, cache writes), then + the cache reads, billed at about a tenth").child("tokens"))
-    .child(div().id("runs-h-cost").flex_none().w(COL.cost).text_right().tooltip(`${ESTIMATE_NOTE}\nSubscription agents show what the API would charge, as included.`).child("cost"))
     .child(div().id("runs-h-cpu").flex_none().w(COL.cpu).text_right().tooltip("CPU time of all its agents together").child("CPU"))
     .child(h(COL.mem, "memory peak"));
 }
 
-function runRow(view, t, s, over) {
+function runRow(view, t, s) {
   const open = view.statsOpen?.has(s.key);
   const toggle = (cx) => { view.statsOpen ??= new Set(); if (open) view.statsOpen.delete(s.key); else view.statsOpen.add(s.key); cx.notify(); };
   const name = runName(s.branch, s.topic);
@@ -192,7 +189,6 @@ function runRow(view, t, s, over) {
   const meta = [s.live ? "open" : s.source === "history" ? "closed" : "put away", s.machine, when ? `started ${ago(when)}` : null,
     s.tasks_planned ? `${s.tasks_merged ?? 0}/${s.tasks_planned} tasks` : null].filter(Boolean).join(" · ");
   const res = s.resources;
-  const cost = costCell(costOfRun(s, over));
   const split = timeSplit(s.critical_path);
   // A run whose orchestrator's session was not found has a wall time and nothing to split it by.
   const bar = !s.timed ? note(t, "reading…") : !split.working ? note(t, "no time data yet")
@@ -208,8 +204,6 @@ function runRow(view, t, s, over) {
     .child(div().flex_1().min_w(60).child(bar))
     .child(s.tokens ? div().id(`run-${s.key}-tok`).flex_none().w(COL.tokens).text_right().whitespace_nowrap().text_color(t.foreground)
       .tooltip(tokenDetail(s.tokens)).child(tokenShort(s.tokens)) : figure(t, COL.tokens, "—", t.dim))
-    .child(div().id(`run-${s.key}-cost`).flex_none().w(COL.cost).text_right().whitespace_nowrap().text_color(cost.dim ? t.dim : t.foreground)
-      .tooltip(cost.tip).child(cost.text))
     .child(div().id(`run-${s.key}-cpu`).flex_none().w(COL.cpu).text_right().text_color(res ? t.foreground : t.dim)
       .tooltip(res ? `CPU ${cpuText(res.cpu_s)}${res.estimated ? " (estimated: macOS)" : ""}, all its agents together` : "No CPU recorded for this run")
       .child(res ? cpuShort(res.cpu_s) : "—"))
@@ -219,24 +213,21 @@ function runRow(view, t, s, over) {
   return v_flex().id(`runbox-${s.key}`).gap(4).px(8).py(2).rounded(7).bg(open ? t.raised + "66" : t.background + "00")
     .hover((st) => (open ? st : st.bg(t.raised + "33")))
     .child(head)
-    .when(open, (el) => el.child(runDetail(view, t, s, over)));
+    .when(open, (el) => el.child(runDetail(view, t, s)));
 }
 
-function runDetail(view, t, s, over) {
+function runDetail(view, t, s) {
   const res = s.resources;
   const progs = Object.entries(res?.programs ?? {}).filter(([, p]) => p.cpu_s >= 0.5).sort((a, b) => b[1].cpu_s - a[1].cpu_s).slice(0, 6);
   const effort = catTotal(s.categories);
   const split = timeSplit(s.critical_path);
   const line = (text) => div().text_size(NOTE + 0.5).text_color(t.muted).child(text);
-  const cost = costOfRun(s, over);
-  const costText = cost ? costHeadline(cost) : null;
   return v_flex().gap(6).pl(21 + COL.tag).pt(2).pb(8)
     .when(split.working > 0, (el) => el.child(legend(t, `run-${s.key}`, s.critical_path)))
     .when(!s.timed, (el) => el.child(line("Its time is being read from its session logs…")))
     .when(s.timed && split.working > 0, (el) => el.child(line(`Wall time ${durationText(s.wall)}: ${restText(split, Math.max(0, s.wall - split.working - split.done)).replaceAll(" · ", ", ")}`)))
     .when(effort > 0, (el) => el.child(line(`Effort: ${durationText(effort)} of agent time (agents work in parallel, so more than the wall time)`)))
     .when(Boolean(s.tokens), (el) => el.child(line(`Tokens: ${tokenHeadline(s.tokens)}, ${tokenText(s.tokens.total)} in total`)))
-    .when(Boolean(costText?.text), (el) => el.child(div().id(`run-${s.key}-cost-line`).text_size(NOTE + 0.5).text_color(t.muted).tooltip(costText.tip).child(`Cost: ${costText.text}`)))
     .when(Boolean(res), (el) => el.child(line(`CPU time ${cpuShort(res.cpu_s)}${res.estimated ? " (estimated)" : ""} · memory peak ${mbText(res.peak_rss_mb)}, average ${mbText(res.avg_rss_mb)}`
       + (progs.length ? ` · ${progs.map(([k, p]) => `${k} ${cpuShort(p.cpu_s)}`).join(", ")}` : ""))))
     .child(v_flex().gap(2).children(s.tasks.map((k) => taskRow(view, t, s, k))))
@@ -292,42 +283,15 @@ function agentRow(t, id, a) {
     .child(figure(t, COL.mem, a.cpu_s == null ? "" : mbText(a.peak_rss_mb), t.muted));
 }
 
-// The week's cost totals and the Billing line, above the runs table: "Last 7 days: ≈ $1.10 metered · ≈ $6.40 included", then
-// each agent kind with how it is billed; clicking a kind flips it between metered and subscription (shared harbormaster.billing).
-function costLines(t, runs, over) {
-  const w = weekOf(runs, Date.now(), 7, over);
-  const week = costHeadline({ metered: w.metered, included: w.included, unknown: w.unknown });
-  // claude and agy are always listed, so the common subscription kinds can be switched before a run uses them; other kinds
-  // (pi, opencode, ...) appear once a run has used them.
-  const kinds = [...new Set(["claude", "agy", ...runs.flatMap((r) => (r.tokens?.models ?? []).map((m) => m.kind)).filter(Boolean)])].sort();
-  const WORDS = { metered: "metered", subscription: "included" };
-  const chip = (k) => {
-    const b = billingOf(k, over), other = b === "metered" ? "subscription" : "metered";
-    return div().id(`billing-${k}`).cursor_pointer().hover((st) => st.text_color(t.foreground))
-      .tooltip(`${k} is billed ${b === "metered" ? "per token (metered)" : "by your plan (included)"}. Click to switch to ${WORDS[other]}.\nThis decides whether its cost counts as metered or included in the figures.`)
-      .on_click((_e, cx) => { cx.stop_propagation(); setBilling(k, other); cx.notify(); })
-      .child(`${k} ${WORDS[b]}`);
-  };
-  return v_flex().gap(2).px(8).pb(4)
-    .child(div().id("week-cost").text_size(NOTE).text_color(t.dim).tooltip(week.tip ?? ESTIMATE_NOTE)
-      .child(`Last 7 days: ${week.text ?? "no cost estimate yet"}`))
-    .child(h_flex().id("billing").flex_wrap().gap_x(6).text_size(NOTE).text_color(t.dim)
-      .child("Billing:")
-      .children(kinds.flatMap((k) => [chip(k), div().child("·")]))
-      .child(div().id("prices-checked").tooltip(ESTIMATE_NOTE).child(`prices checked ${PRICES_CHECKED}`)));
-}
-
 // Every open run and the newest RECENT others are rows; the rest behind "+ N older runs", so the list stays short
 // and drawing stays bounded as the history grows.
 function runsSection(view, t, runs) {
-  const over = billingOverrides();
   const reading = runs.filter((s) => !s.timed).length;
   const { rows, older } = recentRuns(runs, view.statsAll);
   return section(view, t, "runs", "Runs", [plural(runs.length, "run"), reading ? `reading ${reading}` : null].filter(Boolean).join(" · "), () =>
     v_flex().gap(1)
-      .when(runs.length > 0, (el) => el.child(costLines(t, runs, over)))
       .when(runs.length > 0, (el) => el.child(runHeader(t)))
-      .children(rows.map((s) => runRow(view, t, s, over)))
+      .children(rows.map((s) => runRow(view, t, s)))
       .when(older > 0 || (view.statsAll && runs.length > recentRuns(runs).rows.length), (el) => el.child(div().id("runs-more").px(8).h(26).flex().items_center()
         .text_size(BODY).text_color(t.muted).cursor_pointer().hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { view.statsAll = !view.statsAll; cx.notify(); })

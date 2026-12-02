@@ -7,7 +7,6 @@ import { exec, machines } from "herdr";
 import { loadTiming, cachedTiming, pruneTiming } from "./timing.js";
 import { attributeResources, taskResources } from "./attribute.js";
 import { recordedCounts } from "./data.js";
-import { sumModels, sumByKind, costByBilling, money, costHeadline, PRICES_CHECKED } from "./prices.js";
 
 const READ_TIMEOUT = 8000, READ_TIMEOUT_REMOTE = 20000;
 
@@ -31,19 +30,12 @@ export const catTotal = (m) => Object.values(obj(m)).reduce((s, v) => s + num(v)
 
 function tokensOf(x) {
   if (!x || !(num(x.total) > 0)) return null;
-  // The per-model split for the cost estimate, each with its kind: a history line's tokens.models, or a live
-  // run's agents summed (data.js byAgent, or status.json's by_agent). null for older ones, which have no cost.
-  const models = Array.isArray(x.models) ? sumByKind(x.models.filter(Boolean)) : sumModels(x.byAgent ?? x.by_agent);
   // status.json's (and history's) names, or data.js's camelCase.
   return {
     total: num(x.total), input: num(x.input), output: num(x.output),
-    cache_read: num(x.cache_read ?? x.cacheRead), cache_write: num(x.cache_write ?? x.cacheWrite), ...(models ? { models } : {}),
+    cache_read: num(x.cache_read ?? x.cacheRead), cache_write: num(x.cache_write ?? x.cacheWrite),
   };
 }
-
-// A run's cost {metered, included, unknown} at the user's billing choices (shared harbormaster.billing, passed in so this
-// stays pure), or null for a run without models (an older history line or status.json).
-export const costOfRun = (r, overrides) => (Array.isArray(r?.tokens?.models) ? costByBilling(r.tokens.models, overrides) : null);
 
 // Fresh tokens (input + output + cache writes) and cache reads: the two parts of a token bar.
 export const tokenParts = (tk) => (tk ? { fresh: tk.input + tk.output + tk.cache_write, cached: tk.cache_read } : null);
@@ -369,17 +361,6 @@ export function timeSplit(m, top = 4) {
   return { working, idle: c.idle ?? 0, done: c.done_wait ?? 0, parts: all, shown, hidden: all.filter((p) => !shown.includes(p)) };
 }
 
-// The runs table's cost cell for a run's cost (costOfRun): { text, dim, tip }. Metered cost is "≈ $2.50"; a run of
-// subscription agents only shows what the API would charge, dimmed, with "included"; a mixed run the metered figure with both
-// in the tooltip; nothing priced (older run, unknown models) "—".
-export function costCell(c) {
-  const hasM = c?.metered != null, hasI = c?.included != null;
-  if (!hasM && !hasI) return { text: "—", dim: true, tip: c ? `No price known for these models. Prices checked ${PRICES_CHECKED}.` : "No cost for this run: it did not record its models." };
-  const head = costHeadline(c);
-  const tip = `${head.text}\n${head.tip}`;
-  return hasM ? { text: money(c.metered), dim: false, tip } : { text: `${money(c.included)} included`, dim: true, tip };
-}
-
 // The last `days` days across the runs list (mergeRuns): a run counts, whole, when it is live
 // or started, ended or was closed in the window. agentSecs is the agents' own working time
 // summed. The orchestrator's total also holds its agent_wait (waiting on the agents, whose own time is
@@ -388,27 +369,21 @@ export function costCell(c) {
 // on you, not work, so it is left out too. CI wait stays: an agent watching CI is at work on the run. waitedSecs and split
 // come from the summed critical_path, the figures "Where the time goes" uses; `untimed` counts
 // the runs whose timing is not read yet.
-// `metered` and `included` are the window's cost sums (null when no run in it has a priced cost; older runs add nothing);
-// `unknown` is the tokens of unpriced models across it.
-export function weekOf(runs, now = Date.now(), days = 7, overrides = null) {
+export function weekOf(runs, now = Date.now(), days = 7) {
   const from = now - days * 86400000;
   const within = (s) => { const at = Date.parse(s ?? ""); return at >= from && at <= now + 86400000; };
   const week = arr(runs).filter((r) => r.live || within(r.started) || within(r.ended) || within(r.closed));
   const path = {};
-  let agentSecs = 0, tokens = 0, metered = null, included = null, unknown = 0;
+  let agentSecs = 0, tokens = 0;
   for (const r of week) {
     addCats(path, r.critical_path);
     tokens += num(r.tokens?.total);
-    const c = costOfRun(r, overrides);
-    if (c?.metered != null) metered = (metered ?? 0) + c.metered;
-    if (c?.included != null) included = (included ?? 0) + c.included;
-    unknown += c?.unknown ?? 0;
     for (const a of arr(r.agents)) {
       const orch = a.role === "orchestrator" || a.name === "orchestrator";
       agentSecs += Math.max(0, num(a.total) - (orch ? num(a.categories?.agent_wait) : 0) - num(a.categories?.user_wait));
     }
   }
-  return { runs: week.length, agentSecs, tokens, metered, included, unknown, waitedSecs: num(path.user_wait), split: timeSplit(path), untimed: week.filter((r) => !r.timed).length };
+  return { runs: week.length, agentSecs, tokens, waitedSecs: num(path.user_wait), split: timeSplit(path), untimed: week.filter((r) => !r.timed).length };
 }
 
 // The runs list (from mergeRuns, live open runs first): every open run, then the newest `n`

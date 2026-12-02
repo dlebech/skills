@@ -10,12 +10,32 @@ import { resourcesOf, chunks } from "./resources.js";
 import { attributeResources, taskResources } from "./attribute.js";
 // A cycle with data.js (it writes the history), safe: only called, never read at load.
 import { recordedCounts } from "./data.js";
-import { sumModels } from "./prices.js";
 
 const HISTORY_TIMEOUT = 20000;
 
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+const num = (v) => Number(v) || 0;
+
+// A run's tokens summed by (kind, model) from by_agent entries (status.json's snake_case or data.js's
+// camelCase counts), each model with its own kind, else its agent's: [{kind, model, input, output,
+// cache_read, cache_write}]. Null when no agent carries models (an older status.json).
+function sumModels(byAgent) {
+  const withModels = (Array.isArray(byAgent) ? byAgent : []).filter((a) => Array.isArray(a?.models));
+  if (!withModels.length) return null;
+  const by = new Map();
+  for (const a of withModels) {
+    for (const m of a.models) {
+      const kind = m?.kind || a.kind || null, model = m?.model || null;
+      const key = `${kind}\u0000${model}`;
+      const x = by.get(key) ?? { kind, model, input: 0, output: 0, cache_read: 0, cache_write: 0 };
+      x.input += num(m?.input); x.output += num(m?.output);
+      x.cache_read += num(m?.cache_read ?? m?.cacheRead); x.cache_write += num(m?.cache_write ?? m?.cacheWrite);
+      by.set(key, x);
+    }
+  }
+  return [...by.values()];
+}
 
 // The history line for a run, from its timing (timing.sh's JSON, or null), its resources
 // (.resources.json, or null) and the run read by data.js. Missing pieces are null.
@@ -47,7 +67,7 @@ export function buildLine(run, timing, resources, closedMs, now = Date.now()) {
     : t && Number(t.total) > 0
       ? { total: Number(t.total), input: Number(t.input) || 0, output: Number(t.output) || 0, cache_read: Number(t.cache_read) || 0, cache_write: Number(t.cache_write) || 0 }
       : null;
-  // The per-model split for cost estimates (each with its agent kind); absent when no agent recorded models.
+  // The per-model split (each with its agent kind); absent when no agent recorded models.
   if (tokens) {
     const models = sumModels(live ? run.tokens.byAgent : t?.by_agent);
     if (models) tokens.models = models;
