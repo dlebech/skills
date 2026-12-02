@@ -12,6 +12,7 @@ export const QUERY = `query {
     number title url isDraft updatedAt reviewDecision mergeable repository { nameWithOwner }
     commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 50) { nodes {
       __typename ... on CheckRun { name conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } } } } }
+    reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } } }
     latestOpinionatedReviews(first: 20) { nodes { author { login __typename } state submittedAt } }
     reviews(last: 20) { nodes { author { login __typename } state submittedAt body } }
     comments(last: 20) { nodes { author { login __typename } createdAt } }
@@ -36,9 +37,15 @@ export function needOf(p, me) {
   const theirs = (c) => c.author?.login && c.author.login !== me && c.author.__typename !== "Bot";
   const last = (state) => Math.max(0, ...reviews.filter((r) => r.state === state).map((r) => t(r.submittedAt)));
   // reviewDecision is null on repositories that don't require reviews, so then each other reviewer's
-  // latest standing review decides: any change request, else any approval.
-  const standing = (p.latestOpinionatedReviews?.nodes ?? []).filter(theirs).map((r) => r.state);
-  const decision = p.reviewDecision ?? (standing.includes("CHANGES_REQUESTED") ? "CHANGES_REQUESTED" : standing.includes("APPROVED") ? "APPROVED" : null);
+  // latest standing review decides: any change request, else any approval. A reviewer asked again
+  // (back in reviewRequests) has no standing review: the PR waits on them, not the user. GitHub keeps
+  // reviewDecision at CHANGES_REQUESTED after the re-request, so it counts only while someone not
+  // asked again still requests changes (attention.js prStep does the same for runs).
+  const asked = new Set((p.reviewRequests?.nodes ?? []).map((n) => n?.requestedReviewer?.login ?? n?.requestedReviewer?.slug).filter(Boolean));
+  const standing = (p.latestOpinionatedReviews?.nodes ?? []).filter((r) => theirs(r) && !asked.has(r.author.login)).map((r) => r.state);
+  const fallback = standing.includes("CHANGES_REQUESTED") ? "CHANGES_REQUESTED" : standing.includes("APPROVED") ? "APPROVED" : null;
+  const reAsked = p.reviewDecision === "CHANGES_REQUESTED" && fallback !== "CHANGES_REQUESTED" && asked.size > 0;
+  const decision = reAsked ? null : p.reviewDecision ?? fallback;
   if (decision === "CHANGES_REQUESTED") return { reason: "changes requested", since: last("CHANGES_REQUESTED") || t(p.updatedAt), action: { label: "Open PR", url: p.url } };
   // Merge-ready: checks green or none (a pending run blocks the button), and GitHub's lazily
   // computed mergeable may still say UNKNOWN right after a push, which its own page re-checks.
