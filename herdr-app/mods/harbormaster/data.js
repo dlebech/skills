@@ -436,9 +436,14 @@ export function askReread(c = cache) {
   c.due = true;
 }
 
+// A read under way is another copy's task: should that copy close mid-read (Park and Close close
+// the orchestrator's tab, and the Harbormaster pane in it), Herdr strands the task and its promise
+// never settles, and every copy awaiting it hung with it until its refresh was given up (inflight.js),
+// so a parked run stayed in Needs you for minutes. So a poll does not wait on it: it takes the last
+// read, and the next poll finds the new one. Only before any read has come back does it wait.
 export function loadRuns() {
   if (!cache.due && Date.now() - cache.at < 2500) return Promise.resolve(cache);
-  if (cache.pending && !cache.due && Date.now() - cache.pendingAt < STALE_READ) return cache.pending;
+  if (cache.pending && !cache.due && Date.now() - cache.pendingAt < STALE_READ) return cache.at ? Promise.resolve(cache) : cache.pending;
   const read = ++reads;
   cache.pendingAt = Date.now();
   cache.due = false;
