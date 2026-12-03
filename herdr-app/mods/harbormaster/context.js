@@ -150,17 +150,20 @@ const splitAddress = (address) => {
   return i < 0 ? { on: null, local: address } : { on: address.slice(0, i), local: address.slice(i + 1) };
 };
 
-let cache = { at: 0, key: "", contexts: {}, pending: null, pendingKey: "" };
+let cache = { at: 0, key: "", contexts: {}, pending: null, pendingKey: "", pendingAt: 0 };
+// A read pending longer than this never answers (its exec times out well before): a new one starts.
+const STALE_READ = READ_TIMEOUT_REMOTE + 10000;
 
 // { [address]: { tokens, model } } for the given addresses, read at most every 15 s.
+// A read under way is another copy's task, which Herdr strands if that copy closes mid-read (data.js
+// loadRuns): its promise never settles. So a call takes the last contexts rather than wait on it
+// (the next poll finds the new ones), and a read pending past STALE_READ is replaced.
 export function loadContexts(addresses) {
   const key = addresses.join(" ");
   if (key === cache.key && Date.now() - cache.at < 15000) return Promise.resolve(cache.contexts);
-  if (cache.pending) {
-    // A read for other agents is under way: wait for it, then read these.
-    return cache.pendingKey === key ? cache.pending : cache.pending.then(() => loadContexts(addresses));
-  }
+  if (cache.pending && Date.now() - cache.pendingAt < STALE_READ) return Promise.resolve(cache.contexts);
   cache.pendingKey = key;
+  cache.pendingAt = Date.now();
   cache.pending = (async () => {
     const byMachine = new Map();
     for (const a of addresses) {

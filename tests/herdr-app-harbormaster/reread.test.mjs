@@ -58,3 +58,20 @@ test("a reread asked for during a read, with no poll in between, is still due af
   assert.equal(reads.length, before + 2, "the next poll reads again at once");
   await finish(next);
 });
+
+// Park and Close close the orchestrator's tab and the Harbormaster pane in it; a read that pane had
+// under way is stranded by Herdr and never settles. Every other copy waited on it, and a parked run
+// stayed in Needs you until their refreshes were given up minutes later.
+test("a poll during another copy's read takes the last read instead of waiting on it", async () => {
+  await new Promise((r) => setTimeout(r, 2600));
+  const before = reads.length;
+  const stranded = loadRuns();
+  await tick();
+  assert.equal(reads.length, before + 1, "one copy's read is under way");
+  const last = cachedRuns();
+  const other = await loadRuns();
+  assert.equal(reads.length, before + 1, "the other copy starts no second read");
+  assert.equal(other, last, "it gets the last read at once");
+  reads.at(-1)();
+  await stranded;
+});

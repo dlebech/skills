@@ -403,13 +403,18 @@ const HISTORY_AGE = 60000;
 export const LIVE_TIMING_AGE = 90000;
 const FAILED_TIMING_AGE = 10 * 60000;
 const HISTORY = 'f="${HERDR_ORCHESTRATION_ROOT:-$HOME/.herdr/hc-orchestration}/.history.jsonl"; [ -r "$f" ] && tail -c 4000000 "$f"; exit 0';
-let history = { at: 0, runs: [], pending: null };
+let history = { at: 0, runs: [], pending: null, pendingAt: 0 };
+// A read pending longer than this never answers (its execs time out well before): a new one starts.
+const STALE_HISTORY = READ_TIMEOUT_REMOTE + 10000;
 
 export const cachedHistory = () => history.runs;
 
+// A read under way is another copy's task, which Herdr strands if that copy closes mid-read (data.js
+// loadRuns): its promise never settles. So a call takes the last history rather than wait on it.
 export function loadHistory() {
-  if (history.pending) return history.pending;
+  if (history.pending && Date.now() - history.pendingAt < STALE_HISTORY) return history.at ? Promise.resolve(history.runs) : history.pending;
   if (Date.now() - history.at < HISTORY_AGE) return Promise.resolve(history.runs);
+  history.pendingAt = Date.now();
   history.pending = (async () => {
     const names = machines().filter((m) => m.layout !== "unavailable").map((m) => m.name);
     if (!names.includes(null)) names.unshift(null);

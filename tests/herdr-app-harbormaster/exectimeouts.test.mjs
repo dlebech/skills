@@ -75,3 +75,21 @@ test("refreshPrs reads gh with a timeout, and a timed-out read keeps the last PR
   assert.equal(entry.list[0].stale, true);
   assert.equal(entry.list[0].state, "OPEN");
 });
+
+test("loadContexts never waits on another copy's read, and replaces one that never answers", async () => {
+  const realNow = Date.now;
+  let now = realNow() + 600000;
+  Date.now = () => now;
+  try {
+    record(async () => new Promise(() => {}));
+    loadContexts(["t1:c"]);
+    assert.equal(calls.length, 1);
+    const during = await loadContexts(["t1:d"]);
+    assert.equal(calls.length, 1, "no second read while the first is young");
+    assert.equal(typeof during, "object");
+    now += 31000;
+    record(async () => ({ code: 0, stdout: "t1:d\t500\tm\n", stderr: "" }));
+    const after = await loadContexts(["t1:d"]);
+    assert.equal(after["t1:d"].tokens, 500, "a read stranded past its age is replaced");
+  } finally { Date.now = realNow; }
+});

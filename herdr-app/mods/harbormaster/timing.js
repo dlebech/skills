@@ -39,9 +39,12 @@ export const cachedTiming = (run) => cache.get(run.key)?.value ?? null;
 // but the result of a session that changed is worked out again from all its events, so
 // keep live runs at a minute or more.
 // Resolves with null when it cannot be read; never rejects.
+// A read is another copy's task, which Herdr strands if that copy closes mid-read (data.js loadRuns):
+// its promise never settles, so one pending past STALE_TIMING is replaced rather than joined.
+const STALE_TIMING = 610000;
 export function loadTiming(run, { maxAge = 60000 } = {}) {
   const hit = cache.get(run.key);
-  if (hit?.pending) return hit.pending;
+  if (hit?.pending && Date.now() - hit.pendingAt < STALE_TIMING) return hit.pending;
   if (hit && Date.now() - hit.at < maxAge) return Promise.resolve(hit.value);
   const pending = (async () => {
     const [script, table] = await Promise.all([shipped("timing.sh"), shipped("categories.tsv")]);
@@ -62,7 +65,7 @@ export function loadTiming(run, { maxAge = 60000 } = {}) {
     cache.set(run.key, { at: Date.now(), value, text: read ? read.text : hit?.text ?? null, pending: null });
     return value;
   });
-  cache.set(run.key, { at: hit?.at ?? 0, value: hit?.value ?? null, text: hit?.text ?? null, pending });
+  cache.set(run.key, { at: hit?.at ?? 0, value: hit?.value ?? null, text: hit?.text ?? null, pending, pendingAt: Date.now() });
   return pending;
 }
 
