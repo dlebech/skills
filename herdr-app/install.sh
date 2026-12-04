@@ -5,11 +5,13 @@
 # stays below it with "This computer" and each machine, Herdr's Agents list is gone), and
 # binds ctrl-shift-h to open and close the Bridge. Run it from any terminal while the
 # Herdr app is open. Safe to run again: it updates the mod and the sea layout, makes
-# harbormaster-main calm once and then leaves it alone (except that it swaps the Spaces
-# picker of an earlier version for Herdr's Spaces list), and adds the key only if it is missing. It refuses to
-# replace a mod or layout of the same name that isn't Harbormaster's, and removes the
-# harbormaster-board and harbormaster-needs layouts of earlier versions, and the Harbor 3D
-# copy of an earlier version (Harbor 3D is not installed: it runs from the repository).
+# harbormaster-main calm once and then leaves it alone (except that it rebuilds it once,
+# keeping the old file as harbormaster-main.json.old, when it was cloned from Herdr's main
+# before the "sheet" redesign and Herdr's main is now the sheet design), and adds the key
+# only if it is missing. It refuses to replace a mod or layout of the same name that
+# isn't Harbormaster's, and removes the harbormaster-board and harbormaster-needs layouts
+# of earlier versions, and the Harbor 3D copy of an earlier version (Harbor 3D is not
+# installed: it runs from the repository).
 #
 # Usage: herdr-app/install.sh
 set -euo pipefail
@@ -54,51 +56,79 @@ if [ -f "$home/layouts/harbormaster-needs.json" ] && jq -e '.id == "hn-root"' "$
 fi
 
 # 2. harbormaster-main: a clone of Herdr's main layout (made here, so whatever main
-#    looks like in this Herdr), made calm. A Crew block is added above the Agents list
-#    when there is none (a fresh clone), then needs-layout.jq drops Herdr's Agents block,
-#    keeps Herdr's Spaces block, moved just below Crew (half of Crew's height) and gives Crew the Needs-you box
-#    and the height that is left. This happens once: main from an older install is
-#    upgraded in place, and a main that already has Crew with the box is left alone.
+#    looks like in this Herdr), made calm by needs-layout.jq: a Crew block is added above
+#    Herdr's Agents list, the Agents list goes, Herdr's Spaces list stays, moved just below
+#    Crew (half of Crew's height), and Crew gets the Needs-you box and the height that is
+#    left. This happens once: a main that already has Crew with the box is left alone.
+#    The one exception: a harbormaster-main cloned from Herdr's main before the "sheet"
+#    redesign (no sheet-side block) while Herdr's main (layouts/main.json) is the sheet
+#    design is rebuilt once from a fresh clone. The old file goes to
+#    harbormaster-main.json.old and its saved state (layouts/.state/) beside it under the
+#    same suffix, since layout.clone wants a name free of both; if the clone fails both
+#    come back. A harbormaster-main from Herdr's earlier main that is not rebuilt (Herdr's
+#    main is not the sheet design) and not yet calm is left unchanged, with a note: the
+#    calm transform knows only the sheet form.
 main="$home/layouts/harbormaster-main.json"
-if [ ! -f "$main" ]; then
-  herdr-app do layout.clone '{"name":"main","as":"harbormaster-main"}' >/dev/null
+state="$home/layouts/.state/harbormaster-main.json"
+tmp=""
+trap 'rm -f "$tmp"' EXIT
+clone_err=""
+clone_main() { # false when layout.clone made no harbormaster-main.json; Herdr's reason in clone_err
+  clone_err=$(herdr-app do layout.clone '{"name":"main","as":"harbormaster-main"}' 2>&1 >/dev/null) || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$main" ] && break; sleep 0.5; done
-  [ -f "$main" ] || die "layout.clone did not create layouts/harbormaster-main.json"
+  [ -f "$main" ]
+}
+free_old() { # <file> <file>: .old, or .old.2, .old.3 … whichever is free for both
+  local s=".old" n=2
+  while [ -e "$1$s" ] || [ -e "$2$s" ]; do s=".old.$n"; n=$((n + 1)); done
+  echo "$s"
+}
+is_sheet() { jq -e 'any(.. | objects; .content.mod? == "sheet-side")' "$1" >/dev/null 2>&1; }
+old=""
+if [ -f "$main" ] && ! is_sheet "$main" && [ -f "$home/layouts/main.json" ] && is_sheet "$home/layouts/main.json"; then
+  sfx=$(free_old "$main" "$state"); old="$main$sfx"; old_state=""
+  mv "$main" "$old"
+  if [ -f "$state" ]; then old_state="$state$sfx"; mv "$state" "$old_state"; fi
+  if ! clone_main; then
+    mv "$old" "$main"
+    [ -z "$old_state" ] || mv "$old_state" "$state"
+    old=""
+    echo "install.sh: could not clone Herdr's main to rebuild harbormaster-main (it was cloned from Herdr's earlier main); kept it as it was${clone_err:+ (Herdr said: $clone_err)}; switch away from harbormaster-main (or close it) and run install.sh again, or delete it to clone afresh" >&2
+  fi
+fi
+if [ ! -f "$main" ]; then
+  clone_main || die "layout.clone did not create layouts/harbormaster-main.json${clone_err:+ (Herdr said: $clone_err)}"
 fi
 # Calm means a Crew block with needs: "box" (only this marker: crew.js draws the calm Crew whatever the prop). Once main has one, it is the user's file:
 # nothing is redone (their resizing, an Agents block they added back stay).
 calm='[.. | objects | select(.content.mod? == "harbormaster" and .content.props.role? == "crew" and .content.props.needs? == "box")] | length > 0'
-if ! jq -e "$calm" "$main" >/dev/null; then
-  tmp=$(mktemp)
-  jq '
-    def crew: {"id": "crew", "type": "block", "size": {"weight": 0.6}, "min": 90,
-               "content": {"mod": "harbormaster", "props": {"role": "crew"}}};
-    if ([.. | objects | select(.content.mod? == "harbormaster" and .content.props.role? == "crew")] | length) > 0 then .
-    else walk(if type == "object" and (.children? | type) == "array" and any(.children[]; .content.mod? == "agents")
-              then .children |= map(if .content.mod? == "agents" then (crew, .) else . end) else . end)
-    end' "$main" | jq -f "$here/needs-layout.jq" > "$tmp"
-  # With no Crew block and no Agents block to put it above there is nothing to build from.
-  if ! jq -e "$calm" "$tmp" >/dev/null 2>&1; then
-    echo "install.sh: harbormaster-main has no Crew block (and no Agents block to add it above); left unchanged" >&2
-  else
-    cat "$tmp" > "$main"
-    echo "made harbormaster-main the calm layout"
-  fi
-  rm -f "$tmp"
+old_note=""
+if [ -n "$old" ]; then
+  old_note="the old file is ${old#"$home/layouts/"}"
+  [ -z "$old_state" ] || old_note="$old_note, its saved state ${old_state#"$home/layouts/"}"
 fi
-
-# 2b. Earlier versions put a one-row Spaces picker in harbormaster-main. Herdr's own Spaces
-#     list shows "This computer" and every machine, each with its own "+", so the picker
-#     becomes that block, in the same place. Every run; nothing else in the file changes,
-#     and a layout without the picker is not touched.
-picker='[.. | objects | select(.content.mod? == "harbormaster" and .content.props.role? == "spaces")] | length > 0'
-if [ -f "$main" ] && jq -e "$picker" "$main" >/dev/null 2>&1; then
+kept="left unchanged"
+[ -z "$old" ] || kept="it was rebuilt from Herdr's current main, $old_note"
+if jq -e "$calm" "$main" >/dev/null 2>&1; then
+  :
+elif jq empty "$main" >/dev/null 2>&1 && ! is_sheet "$main"; then
+  # needs-layout.jq knows only the sheet form; on the earlier form it would leave the
+  # old Agents block and picker in place.
+  echo "install.sh: harbormaster-main is from Herdr's earlier main (before the sheet design), so it was not made calm; left unchanged. Delete it and run install.sh again once Herdr's main is the sheet design" >&2
+else
   tmp=$(mktemp)
-  if jq --argjson pickerOnly true -f "$here/needs-layout.jq" "$main" > "$tmp" && jq -e . "$tmp" >/dev/null; then
+  # jq's own error is shown: a failing transform is not the same as a layout with nothing to build from.
+  if ! jq -f "$here/needs-layout.jq" "$main" > "$tmp"; then
+    echo "install.sh: could not make harbormaster-main calm: jq failed on it (its error is above); $kept" >&2
+  elif jq -e "$calm" "$tmp" >/dev/null 2>&1; then
     cat "$tmp" > "$main"
-    echo "replaced the Spaces picker in harbormaster-main with Herdr's Spaces list"
+    if [ -n "$old" ]; then
+      echo "rebuilt harbormaster-main from Herdr's current main and made it calm (it was cloned from Herdr's earlier main; $old_note)"
+    else
+      echo "made harbormaster-main the calm layout"
+    fi
   else
-    echo "install.sh: could not replace the Spaces picker in harbormaster-main; left unchanged" >&2
+    echo "install.sh: harbormaster-main has no Crew block (and no Agents list to add it above); $kept" >&2
   fi
   rm -f "$tmp"
 fi
@@ -135,7 +165,7 @@ herdr-app check "$home/mods/harbormaster"
 cat <<'EOF'
 
 Done. ctrl-shift-h opens and closes the Bridge. Switch layouts with ctrl-shift-l, or:
-  herdr-app do layout.switch '{"name":"harbormaster-main"}'   # your usual window, calm: Needs-you box, Crew, Herdr's Spaces list
+  herdr-app do layout.switch '{"name":"harbormaster-main"}'   # your usual window (Herdr's main), calm: Needs-you box, Crew, Herdr's Spaces list
   herdr-app do layout.switch '{"name":"harbormaster-sea"}'    # the harbor
 To keep the Bridge beside the captain, click the pin on the Captain row of the Bridge, or "captain ↗" in the sidebar.
 EOF
