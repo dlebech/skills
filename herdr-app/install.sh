@@ -63,8 +63,11 @@ fi
 #    The one exception: a harbormaster-main cloned from Herdr's main before the "sheet"
 #    redesign (no sheet-side block) while Herdr's main (layouts/main.json) is the sheet
 #    design is rebuilt once from a fresh clone. The old file goes to
-#    harbormaster-main.json.old and its saved clicks (layouts/.state/) beside it, since
-#    layout.clone wants a name free of both; if the clone fails both come back.
+#    harbormaster-main.json.old and its saved state (layouts/.state/) beside it under the
+#    same suffix, since layout.clone wants a name free of both; if the clone fails both
+#    come back. A harbormaster-main from Herdr's earlier main that is not rebuilt (Herdr's
+#    main is not the sheet design) and not yet calm is left unchanged, with a note: the
+#    calm transform knows only the sheet form.
 main="$home/layouts/harbormaster-main.json"
 state="$home/layouts/.state/harbormaster-main.json"
 tmp=""
@@ -75,22 +78,22 @@ clone_main() { # false when layout.clone made no harbormaster-main.json; Herdr's
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$main" ] && break; sleep 0.5; done
   [ -f "$main" ]
 }
-free_old() { # <file>: <file>.old, or .old.2, .old.3 … whichever is free
-  local f="$1.old" n=2
-  while [ -e "$f" ]; do f="$1.old.$n"; n=$((n + 1)); done
-  echo "$f"
+free_old() { # <file> <file>: .old, or .old.2, .old.3 … whichever is free for both
+  local s=".old" n=2
+  while [ -e "$1$s" ] || [ -e "$2$s" ]; do s=".old.$n"; n=$((n + 1)); done
+  echo "$s"
 }
 is_sheet() { jq -e 'any(.. | objects; .content.mod? == "sheet-side")' "$1" >/dev/null 2>&1; }
 old=""
 if [ -f "$main" ] && ! is_sheet "$main" && [ -f "$home/layouts/main.json" ] && is_sheet "$home/layouts/main.json"; then
-  old=$(free_old "$main"); old_state=""
+  sfx=$(free_old "$main" "$state"); old="$main$sfx"; old_state=""
   mv "$main" "$old"
-  if [ -f "$state" ]; then old_state=$(free_old "$state"); mv "$state" "$old_state"; fi
+  if [ -f "$state" ]; then old_state="$state$sfx"; mv "$state" "$old_state"; fi
   if ! clone_main; then
     mv "$old" "$main"
     [ -z "$old_state" ] || mv "$old_state" "$state"
     old=""
-    echo "install.sh: could not clone Herdr's main to rebuild harbormaster-main (it was cloned from Herdr's earlier main); kept it as it was${clone_err:+ (Herdr said: $clone_err)}" >&2
+    echo "install.sh: could not clone Herdr's main to rebuild harbormaster-main (it was cloned from Herdr's earlier main); kept it as it was${clone_err:+ (Herdr said: $clone_err)}; switch away from harbormaster-main (or close it) and run install.sh again, or delete it to clone afresh" >&2
   fi
 fi
 if [ ! -f "$main" ]; then
@@ -99,9 +102,20 @@ fi
 # Calm means a Crew block with needs: "box" (only this marker: crew.js draws the calm Crew whatever the prop). Once main has one, it is the user's file:
 # nothing is redone (their resizing, an Agents block they added back stay).
 calm='[.. | objects | select(.content.mod? == "harbormaster" and .content.props.role? == "crew" and .content.props.needs? == "box")] | length > 0'
+old_note=""
+if [ -n "$old" ]; then
+  old_note="the old file is ${old#"$home/layouts/"}"
+  [ -z "$old_state" ] || old_note="$old_note, its saved state ${old_state#"$home/layouts/"}"
+fi
 kept="left unchanged"
-[ -z "$old" ] || kept="it was rebuilt from Herdr's current main, the old file is ${old#"$home/layouts/"}"
-if ! jq -e "$calm" "$main" >/dev/null 2>&1; then
+[ -z "$old" ] || kept="it was rebuilt from Herdr's current main, $old_note"
+if jq -e "$calm" "$main" >/dev/null 2>&1; then
+  :
+elif jq empty "$main" >/dev/null 2>&1 && ! is_sheet "$main"; then
+  # needs-layout.jq knows only the sheet form; on the earlier form it would leave the
+  # old Agents block and picker in place.
+  echo "install.sh: harbormaster-main is from Herdr's earlier main (before the sheet design), so it was not made calm; left unchanged. Delete it and run install.sh again once Herdr's main is the sheet design" >&2
+else
   tmp=$(mktemp)
   # jq's own error is shown: a failing transform is not the same as a layout with nothing to build from.
   if ! jq -f "$here/needs-layout.jq" "$main" > "$tmp"; then
@@ -109,7 +123,7 @@ if ! jq -e "$calm" "$main" >/dev/null 2>&1; then
   elif jq -e "$calm" "$tmp" >/dev/null 2>&1; then
     cat "$tmp" > "$main"
     if [ -n "$old" ]; then
-      echo "rebuilt harbormaster-main from Herdr's current main and made it calm (it was cloned from Herdr's earlier main; the old file is ${old#"$home/layouts/"})"
+      echo "rebuilt harbormaster-main from Herdr's current main and made it calm (it was cloned from Herdr's earlier main; $old_note)"
     else
       echo "made harbormaster-main the calm layout"
     fi

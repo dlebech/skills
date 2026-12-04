@@ -233,24 +233,24 @@ const oldClone = () => {
   const bytes = JSON.stringify(preSheetMain, null, 2) + "\n";
   writeFileSync(s.file("harbormaster-main.json"), bytes);
   mkdirSync(s.file(".state"));
-  writeFileSync(s.file(".state/harbormaster-main.json"), '{"clicks":1}');
+  writeFileSync(s.file(".state/harbormaster-main.json"), '{"file":"x"}');
   return { s, bytes };
 };
 const herdrIsSheet = (s) => writeFileSync(s.file("main.json"), JSON.stringify(sheetMain()));
 
-test("install: an old-style clone is rebuilt once from the sheet main, the old file and its clicks kept aside", () => {
+test("install: an old-style clone is rebuilt once from the sheet main, the old file and its saved state kept aside", () => {
   const { s, bytes } = oldClone();
   herdrIsSheet(s);
   writeFileSync(s.file("harbormaster-main.json.old"), "an older one");
-  writeFileSync(s.file(".state/harbormaster-main.json.old"), "older clicks");
+  writeFileSync(s.file(".state/harbormaster-main.json.old"), "older state");
   const out = s.run();
-  assert.match(out, /rebuilt harbormaster-main from Herdr's current main and made it calm .*the old file is harbormaster-main\.json\.old\.2\)/);
+  assert.match(out, /rebuilt harbormaster-main from Herdr's current main and made it calm .*the old file is harbormaster-main\.json\.old\.2, its saved state \.state\/harbormaster-main\.json\.old\.2\)/);
   assert.doesNotMatch(out, /made harbormaster-main the calm layout/);
   assert.equal(readFileSync(s.file("harbormaster-main.json.old"), "utf8"), "an older one");
   assert.equal(readFileSync(s.file("harbormaster-main.json.old.2"), "utf8"), bytes);
   assert.equal(existsSync(s.file(".state/harbormaster-main.json")), false);
-  assert.equal(readFileSync(s.file(".state/harbormaster-main.json.old"), "utf8"), "older clicks");
-  assert.equal(readFileSync(s.file(".state/harbormaster-main.json.old.2"), "utf8"), '{"clicks":1}');
+  assert.equal(readFileSync(s.file(".state/harbormaster-main.json.old"), "utf8"), "older state");
+  assert.equal(readFileSync(s.file(".state/harbormaster-main.json.old.2"), "utf8"), '{"file":"x"}');
   const main = s.read("harbormaster-main.json");
   assert.deepEqual(lists(main).map((c) => c.id), ["crew", "spaces"]);
   assert.equal(lists(main)[0].content.props.needs, "box");
@@ -266,17 +266,17 @@ test("install: an old-style clone is rebuilt once from the sheet main, the old f
   assert.equal(existsSync(s.file("harbormaster-main.json.old.3")), false);
 });
 
-test("install: when the rebuild's clone is refused, the old layout and clicks come back and install goes on", () => {
+test("install: when the rebuild's clone is refused, the old layout and its saved state come back and install goes on", () => {
   const { s, bytes } = oldClone();
   herdrIsSheet(s);
   s.refuseClone();
   const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /could not clone Herdr's main to rebuild harbormaster-main.*kept it as it was \(Herdr said: layout name is taken\)/);
+  assert.match(r.stderr, /could not clone Herdr's main to rebuild harbormaster-main.*kept it as it was \(Herdr said: layout name is taken\); switch away from harbormaster-main \(or close it\) and run install\.sh again, or delete it to clone afresh/);
   assert.doesNotMatch(r.stdout, /rebuilt/);
   assert.match(r.stdout, /bound ctrl-shift-h|no keys\.json yet/);   // step 3 still ran
   assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
-  assert.equal(readFileSync(s.file(".state/harbormaster-main.json"), "utf8"), '{"clicks":1}');
+  assert.equal(readFileSync(s.file(".state/harbormaster-main.json"), "utf8"), '{"file":"x"}');
   assert.equal(existsSync(s.file("harbormaster-main.json.old")), false);
   assert.equal(existsSync(s.file(".state/harbormaster-main.json.old")), false);
   s.refuseClone(false);
@@ -316,7 +316,32 @@ test("install: a rebuild whose calm transform fails says so and names the old fi
   s.setClone("{ not json");
   const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /could not make harbormaster-main calm: jq failed on it .*; it was rebuilt from Herdr's current main, the old file is harbormaster-main\.json\.old$/m);
+  assert.match(r.stderr, /could not make harbormaster-main calm: jq failed on it .*; it was rebuilt from Herdr's current main, the old file is harbormaster-main\.json\.old, its saved state \.state\/harbormaster-main\.json\.old$/m);
   assert.doesNotMatch(r.stdout, /rebuilt/);
   assert.doesNotMatch(r.stderr, /no Crew block|left unchanged/);
+});
+
+test("install: when only the layout's .old is taken, the layout and its saved state share the next suffix", () => {
+  const { s, bytes } = oldClone();
+  herdrIsSheet(s);
+  writeFileSync(s.file("harbormaster-main.json.old"), "an older one");
+  assert.match(s.run(), /the old file is harbormaster-main\.json\.old\.2, its saved state \.state\/harbormaster-main\.json\.old\.2\)/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json.old.2"), "utf8"), bytes);
+  assert.equal(readFileSync(s.file(".state/harbormaster-main.json.old.2"), "utf8"), '{"file":"x"}');
+  assert.equal(existsSync(s.file(".state/harbormaster-main.json.old")), false);
+});
+
+test("install: an earlier-form harbormaster-main that was never made calm, with no sheet main.json, is left unchanged with a note", () => {
+  const notCalm = structuredClone(preSheetMain);
+  delete notCalm.children[0].children[1].content.props.needs;
+  notCalm.children[0].children.push(block("agents", "agents"));
+  const s = sandbox();
+  const bytes = JSON.stringify(notCalm, null, 2) + "\n";
+  writeFileSync(s.file("harbormaster-main.json"), bytes);
+  const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /harbormaster-main is from Herdr's earlier main .*left unchanged\. Delete it and run install\.sh again once Herdr's main is the sheet design/);
+  assert.doesNotMatch(r.stdout, /made harbormaster-main|rebuilt/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
+  assert.equal(s.clones(), 0);
 });
