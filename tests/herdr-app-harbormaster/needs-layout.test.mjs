@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -142,18 +142,6 @@ test("install: a calm main the user has edited is left byte for byte alone", () 
   const bytes = readFileSync(s.file("harbormaster-main.json"), "utf8");
   s.run();
   assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
-});
-
-test("install: removes harbormaster-needs only when it is ours (hn-root)", () => {
-  const s = sandbox();
-  writeFileSync(s.file("harbormaster-needs.json"), JSON.stringify({ id: "hn-root", type: "row", children: [] }));
-  writeFileSync(s.file("harbormaster-needs.svg"), "<svg/>");
-  s.run();
-  assert.equal(existsSync(s.file("harbormaster-needs.json")), false);
-  assert.equal(existsSync(s.file("harbormaster-needs.svg")), false);
-  writeFileSync(s.file("harbormaster-needs.json"), JSON.stringify({ id: "mine", type: "row", children: [] }));
-  s.run();
-  assert.equal(s.read("harbormaster-needs.json").id, "mine");
 });
 
 test("install: a refused fresh clone dies with Herdr's reason", () => {

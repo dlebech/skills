@@ -96,16 +96,15 @@ Needs `jq`. Run this from any terminal while the Herdr app is open, in a checkou
 herdr-app/install.sh
 ```
 
-It does five things:
-- copies `herdr-app/mods/harbormaster` and the sea layout into the app's home (`~/.config/herdr-app`, or `$HERDR_APP_HOME`). It refuses to replace a mod or layout of the same name that isn't Harbormaster's, as Herdr asks. It removes the `harbormaster-board` layout earlier versions installed, if it is Harbormaster's;
-- clones your Herdr's `main` layout as `harbormaster-main` the first time and makes it calm with `jq`: a Crew block inserted above Herdr's Agents list, the Agents list removed wherever it is (and a container only when the Agents list left it empty), Herdr's Spaces list kept and moved just below Crew (half the Crew's height), and the Crew block given `needs: "box"` and the rest of the height. Herdr's Agents and Spaces lists are its `sheet-side` blocks (`props.part` `agents` / `spaces`). Once `harbormaster-main` has a Crew block with `needs: "box"`, later installs leave it alone, so your edits stay. It prints a line only when it changes the file. If Herdr refuses the clone, install stops with Herdr's reason; if `jq` fails on the clone, install shows `jq`'s error, leaves the file unchanged and goes on. It removes the `harbormaster-needs` test layout earlier versions installed, if it is Harbormaster's (root id `hn-root`);
+It does four things:
+- copies `herdr-app/mods/harbormaster` and the sea layout into the app's home (`~/.config/herdr-app`, or `$HERDR_APP_HOME`). It refuses to replace a mod or layout of the same name that isn't Harbormaster's, as Herdr asks;
+- clones your Herdr's `main` layout as `harbormaster-main` the first time and makes it calm with `jq`: a Crew block inserted above Herdr's Agents list, the Agents list removed wherever it is (and a container only when the Agents list left it empty), Herdr's Spaces list kept and moved just below Crew (half the Crew's height), and the Crew block given `needs: "box"` and the rest of the height. Herdr's Agents and Spaces lists are its `sheet-side` blocks (`props.part` `agents` / `spaces`). Once `harbormaster-main` has a Crew block with `needs: "box"`, later installs leave it alone, so your edits stay. It prints a line only when it changes the file. If Herdr refuses the clone, install stops with Herdr's reason; if `jq` fails on the clone, install shows `jq`'s error, leaves the file unchanged and goes on;
 - binds `ctrl-shift-h` to `mod.open:harbormaster` under `global` in `keys.json`. It skips this and tells you how to add a key yourself if `ctrl-shift-h` is already bound in any section, or if there is no `keys.json` yet;
-- removes the `harbor3d` folder an earlier version copied to the app's home, only when its `package.json` is named `harbor3d` (Harbor 3D is not installed now; see [Harbor 3D](#harbor-3d)), and prints one line saying so;
 - runs `herdr-app check` on the mod.
 
 To update, pull and run it again. It overwrites the mod and the sea layout, creates `harbormaster-main` if it is missing (an existing one is left alone), and leaves the key binding alone once it exists. To pick up a newer Herdr main, or to replace a `harbormaster-main` made before Herdr's sheet design, delete `layouts/harbormaster-main.json` and `layouts/.state/harbormaster-main.json` and run `install.sh` again.
 
-Note: install copies files and deletes only what earlier versions of Harbormaster installed and it knows about (`board.js` and the `harbormaster-board` layout). Any other file removed from the mod in a later version stays in `mods/harbormaster` until you delete it.
+Note: install copies files and deletes nothing. A file removed from the mod in a later version stays in `mods/harbormaster` until you delete it.
 
 To switch layouts, press `ctrl-shift-l`. You can also run `herdr-app do layout.switch '{"name":"harbormaster-sea"}'`, with either of `harbormaster-main`, `harbormaster-sea`, or Herdr's own `main`. The sea has a "Back to main" button.
 
@@ -521,6 +520,6 @@ Harbor 3D is a page in your browser that shows the runs as a working port, one b
 ## Remove
 
 1. Switch to `main`.
-2. Delete these from the app's home: `mods/harbormaster` and `layouts/harbormaster-*` (and `harbor3d`, if an earlier install left one and the current one has not removed it). The facts and want files `.harbor3d.json` and `.harbor3d.want` in the runs root can go too.
+2. Delete these from the app's home: `mods/harbormaster` and `layouts/harbormaster-*`. The facts and want files `.harbor3d.json` and `.harbor3d.want` in the runs root can go too.
 3. In `keys.json`, delete the `"ctrl-shift-h": "mod.open:harbormaster"` line (or whichever key you bound to it).
 4. Close any `harbormaster` pane still beside the captain.

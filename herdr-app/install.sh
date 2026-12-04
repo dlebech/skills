@@ -6,9 +6,8 @@
 # binds ctrl-shift-h to open and close the Bridge. Run it from any terminal while the
 # Herdr app is open. Safe to run again: it updates the mod and the sea layout, makes
 # harbormaster-main calm once and then leaves it alone, and adds the key only if it is
-# missing. It refuses to replace a mod or layout of the same name that isn't Harbormaster's, and removes the
-# harbormaster-board and harbormaster-needs layouts of earlier versions, and the Harbor 3D
-# copy of an earlier version (Harbor 3D is not installed: it runs from the repository).
+# missing. It refuses to replace a mod or layout of the same name that isn't Harbormaster's.
+# Harbor 3D is not installed: it runs from the repository.
 #
 # Usage: herdr-app/install.sh
 set -euo pipefail
@@ -38,19 +37,6 @@ cp "$here"/mods/harbormaster/*.js "$here"/mods/harbormaster/*.svg "$here"/mods/h
   "$here"/mods/harbormaster/timing.sh "$here"/mods/harbormaster/categories.tsv "$home/mods/harbormaster/"
 cp "$here"/layouts/harbormaster-sea.json "$here"/layouts/harbormaster-sea.svg "$home/layouts/"
 echo "installed mods/harbormaster and the harbormaster-sea layout"
-# board.js became overview.js.
-rm -f "$home/mods/harbormaster/board.js"
-# The run board of earlier versions; its views are gone from the mod. Only ours.
-if [ -f "$home/layouts/harbormaster-board.json" ] && jq -e '.id == "hb-root"' "$home/layouts/harbormaster-board.json" >/dev/null 2>&1; then
-  rm -f "$home/layouts/harbormaster-board.json" "$home/layouts/harbormaster-board.svg"
-  echo "removed the harbormaster-board layout of an earlier version"
-fi
-# The test layout of the calm sidebar; harbormaster-main is that layout now. Only ours
-# (a needs layout of the user's own keeps its name and its file).
-if [ -f "$home/layouts/harbormaster-needs.json" ] && jq -e '.id == "hn-root"' "$home/layouts/harbormaster-needs.json" >/dev/null 2>&1; then
-  rm -f "$home/layouts/harbormaster-needs.json" "$home/layouts/harbormaster-needs.svg"
-  echo "removed the harbormaster-needs test layout (harbormaster-main is that layout now)"
-fi
 
 # 2. harbormaster-main: a clone of Herdr's main layout (made here, so whatever main
 #    looks like in this Herdr), made calm by needs-layout.jq: a Crew block is added above
@@ -98,14 +84,6 @@ else
   jq '.global = ((.global // {}) + {"ctrl-shift-h": "mod.open:harbormaster"})' "$keys" > "$tmp" && cat "$tmp" > "$keys"
   rm -f "$tmp"
   echo "bound ctrl-shift-h to open and close the Bridge"
-fi
-
-# 3b. Harbor 3D is not installed (it runs from the repository); an earlier version copied it
-#     to <home>/harbor3d. Only ours (package.json named harbor3d): any other folder stays.
-h3="$home/harbor3d"
-if [ -f "$h3/package.json" ] && jq -e '.name == "harbor3d"' "$h3/package.json" >/dev/null 2>&1; then
-  rm -rf "$h3"
-  echo "removed the Harbor 3D copy of an earlier version (it runs from the repository now)"
 fi
 
 # 4. Check the mod.
