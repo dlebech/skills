@@ -72,8 +72,9 @@ main="$home/layouts/harbormaster-main.json"
 state="$home/layouts/.state/harbormaster-main.json"
 tmp=""
 trap 'rm -f "$tmp"' EXIT
-clone_main() { # false when layout.clone made no harbormaster-main.json
-  herdr-app do layout.clone '{"name":"main","as":"harbormaster-main"}' >/dev/null 2>&1 || true
+clone_err=""
+clone_main() { # false when layout.clone made no harbormaster-main.json; Herdr's reason in clone_err
+  clone_err=$(herdr-app do layout.clone '{"name":"main","as":"harbormaster-main"}' 2>&1 >/dev/null) || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$main" ] && break; sleep 0.5; done
   [ -f "$main" ]
 }
@@ -92,11 +93,11 @@ if [ -f "$main" ] && ! is_sheet "$main" && [ -f "$home/layouts/main.json" ] && i
     mv "$old" "$main"
     [ -z "$old_state" ] || mv "$old_state" "$state"
     old=""
-    echo "install.sh: could not clone Herdr's main to rebuild harbormaster-main (it was cloned from Herdr's earlier main); kept it as it was" >&2
+    echo "install.sh: could not clone Herdr's main to rebuild harbormaster-main (it was cloned from Herdr's earlier main); kept it as it was${clone_err:+ (Herdr said: $clone_err)}" >&2
   fi
 fi
 if [ ! -f "$main" ]; then
-  clone_main || die "layout.clone did not create layouts/harbormaster-main.json"
+  clone_main || die "layout.clone did not create layouts/harbormaster-main.json${clone_err:+ (Herdr said: $clone_err)}"
 fi
 # Calm means a Crew block with needs: "box" (only this marker: crew.js draws the calm Crew whatever the prop). Once main has one, it is the user's file:
 # nothing is redone (their resizing, an Agents block they added back stay).
@@ -104,12 +105,21 @@ calm='[.. | objects | select(.content.mod? == "harbormaster" and .content.props.
 if ! jq -e "$calm" "$main" >/dev/null 2>&1; then
   tmp=$(mktemp)
   # With no Crew block and no Agents block to put it above there is nothing to build from.
-  if jq --argjson addCrew true -f "$here/needs-layout.jq" "$main" > "$tmp" 2>/dev/null && jq -e "$calm" "$tmp" >/dev/null 2>&1; then
+  # jq's own error is shown: a failing transform is not the same as a layout with nothing to build from.
+  made=1
+  jq --argjson addCrew true -f "$here/needs-layout.jq" "$main" > "$tmp" || made=0
+  if [ "$made" = 1 ] && jq -e "$calm" "$tmp" >/dev/null 2>&1; then
     cat "$tmp" > "$main"
     if [ -n "$old" ]; then
       echo "rebuilt harbormaster-main from Herdr's current main and made it calm (it was cloned from Herdr's earlier main; the old file is ${old#"$home/layouts/"})"
     else
       echo "made harbormaster-main the calm layout"
+    fi
+  elif [ "$made" = 0 ]; then
+    if [ -n "$old" ]; then
+      echo "install.sh: could not make harbormaster-main calm: jq failed on it (its error is above); it was rebuilt from Herdr's current main, the old file is ${old#"$home/layouts/"}" >&2
+    else
+      echo "install.sh: could not make harbormaster-main calm: jq failed on it (its error is above); left unchanged" >&2
     fi
   elif [ -n "$old" ]; then
     echo "install.sh: rebuilt harbormaster-main from Herdr's current main but could not make it calm (no Crew block and no Agents block to add it above); the old file is ${old#"$home/layouts/"}" >&2

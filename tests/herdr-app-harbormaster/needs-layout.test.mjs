@@ -107,7 +107,7 @@ exit 0
   const run = () => execFileSync("bash", [install], { env, encoding: "utf8" });
   const file = (n) => join(home, "layouts", n);
   const read = (n) => JSON.parse(readFileSync(file(n), "utf8"));
-  const setClone = (doc) => writeFileSync(join(dir, "herdr-main.json"), JSON.stringify(doc));
+  const setClone = (doc) => writeFileSync(join(dir, "herdr-main.json"), typeof doc === "string" ? doc : JSON.stringify(doc));
   const refuseClone = (on = true) => on ? writeFileSync(join(dir, "refuse"), "") : rmSync(join(dir, "refuse"), { force: true });
   return { home, env, run, file, read, setClone, refuseClone, clones: () => cloneCount(dir) };
 }
@@ -353,7 +353,7 @@ test("install: when the rebuild's clone is refused, the old layout and clicks co
   s.refuseClone();
   const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /could not clone Herdr's main to rebuild harbormaster-main.*kept it as it was/);
+  assert.match(r.stderr, /could not clone Herdr's main to rebuild harbormaster-main.*kept it as it was \(Herdr said: layout name is taken\)/);
   assert.doesNotMatch(r.stdout, /rebuilt/);
   assert.match(r.stdout, /bound ctrl-shift-h|no keys\.json yet/);   // step 3 still ran
   assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
@@ -381,4 +381,33 @@ test("install: an old-style clone while layouts/main.json is the old design too 
   assert.doesNotMatch(s.run(), /rebuilt/);
   assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
   assert.equal(s.clones(), clones);
+});
+
+test("install: a refused fresh clone dies with Herdr's reason", () => {
+  const s = sandbox();
+  s.refuseClone();
+  const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /layout\.clone did not create layouts\/harbormaster-main\.json \(Herdr said: layout name is taken\)/);
+});
+
+test("install: when jq fails on the calm transform, its error is shown, not 'no Crew block'", () => {
+  const s = sandbox();
+  s.setClone("{ not json");
+  const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /could not make harbormaster-main calm: jq failed on it \(its error is above\); left unchanged/);
+  assert.match(r.stderr, /jq: error|parse error/);
+  assert.doesNotMatch(r.stderr, /no Crew block/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), "{ not json");
+});
+
+test("install: a rebuild whose calm transform fails says so and names the old file", () => {
+  const { s } = oldClone();
+  writeFileSync(s.file("main.json"), JSON.stringify(realSheetMain()));
+  s.setClone("{ not json");
+  const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /could not make harbormaster-main calm: jq failed on it .*rebuilt from Herdr's current main, the old file is harbormaster-main\.json\.old/);
+  assert.doesNotMatch(r.stderr, /no Crew block/);
 });
