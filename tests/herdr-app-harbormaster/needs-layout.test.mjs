@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -86,25 +86,33 @@ const install = fileURLToPath(new URL("../../herdr-app/install.sh", import.meta.
 const herdrMain = { id: "root", type: "row", children: [{ id: "sidebar", type: "column", children: [
   block("brand", "workspace-chrome"), block("spaces", "spaces"), block("agents", "agents")] }] };
 
-function sandbox() {
+function sandbox(cloneSource = herdrMain) {
   const dir = mkdtempSync(join(tmpdir(), "install-test-"));
   const home = join(dir, "home"), bin = join(dir, "bin");
   mkdirSync(join(home, "layouts"), { recursive: true });
   mkdirSync(bin);
-  writeFileSync(join(dir, "herdr-main.json"), JSON.stringify(herdrMain));
+  writeFileSync(join(dir, "herdr-main.json"), JSON.stringify(cloneSource));
   writeFileSync(join(bin, "herdr-app"), `#!/usr/bin/env bash
 case "$1" in
-  do) [ "$2" = layout.clone ] && cp "${dir}/herdr-main.json" "$HERDR_APP_HOME/layouts/harbormaster-main.json" ;;
+  do) if [ "$2" = layout.clone ]; then
+        echo x >> "${dir}/clones"
+        [ -e "${dir}/refuse" ] && { echo "layout name is taken" >&2; exit 1; }
+        cp "${dir}/herdr-main.json" "$HERDR_APP_HOME/layouts/harbormaster-main.json"
+      fi ;;
 esac
 exit 0
 `);
   chmodSync(join(bin, "herdr-app"), 0o755);
-  const run = () => execFileSync("bash", [install], { env: { ...process.env, HERDR_APP_HOME: home, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+  const env = { ...process.env, HERDR_APP_HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  const run = () => execFileSync("bash", [install], { env, encoding: "utf8" });
   const file = (n) => join(home, "layouts", n);
   const read = (n) => JSON.parse(readFileSync(file(n), "utf8"));
-  return { home, run, file, read };
+  const setClone = (doc) => writeFileSync(join(dir, "herdr-main.json"), JSON.stringify(doc));
+  const refuseClone = (on = true) => on ? writeFileSync(join(dir, "refuse"), "") : rmSync(join(dir, "refuse"), { force: true });
+  return { home, env, run, file, read, setClone, refuseClone, clones: () => cloneCount(dir) };
 }
 const ids = (doc) => all(doc).map((n) => n.id);
+const cloneCount = (dir) => existsSync(join(dir, "clones")) ? readFileSync(join(dir, "clones"), "utf8").trim().split("\n").length : 0;
 
 test("install: a fresh main is Herdr's main made calm, and a second install changes nothing", () => {
   const s = sandbox();
@@ -176,4 +184,201 @@ test("install: a calm main with the #51 picker gets Herdr's Spaces block in its 
   assert.deepEqual(after[1].size, { weight: 3 });
   assert.deepEqual(after[2].content, { mod: "spaces" });
   assert.doesNotMatch(s.run(), /replaced the Spaces picker/);
+});
+
+// Herdr's "sheet" main (0.1.20): sheet-side blocks with props.part, sheet-tabs, a sheet work area,
+// options with arrays of numbers (which once crashed the calm transform).
+const side = (id, part, size) => ({ id, type: "block", ...(size ? { size } : {}), content: { mod: "sheet-side", props: { part } } });
+const sheetMain = () => ({
+  id: "root", type: "row", options: { pane_gaps: { size: 8, corners: { radii: [11, 11, 11, 11] } } },
+  terminal_padding: [6, 18], preview: "mods/sheet-tabs/preview.svg", children: [
+    { id: "sidebar", type: "column", size: { px: 268 }, min: 44, children: [
+      side("sidebar-top", "top", { px: 46 }),
+      { id: "sidebar-lists", type: "column", children: [
+        { ...side("spaces", "spaces", { weight: 1 }), min: 90 },
+        { ...side("agents", "agents", { weight: 1 }), min: 90 },
+      ] },
+      side("sidebar-footer", "foot", { px: 32 }),
+    ] },
+    { id: "work", type: "column", children: [
+      { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+      { id: "sheet", type: "row", children: [{ id: "main", type: "block", content: { tab: "active" } }] },
+    ] },
+  ],
+});
+// A trimmed copy of the real sheet main's full shape (ids, mods, sizes and option kinds as Herdr ships them).
+const realSheetMain = () => ({
+  id: "root", type: "row", preview: "mods/sheet-tabs/preview.svg",
+  options: {
+    pane_gaps: { default: true, size: 8, corners: { radius: 11, radii: [11, 11, 11, 11] } },
+    space_marks: { default: "dots", choices: ["dots", "none"] },
+    helpers: { default: true, padding: [4, 8, 4, 8] },
+    sidebar_button: { default: true, traffic_lights: [12, 12] },
+  },
+  terminal_padding: [6, 18],
+  children: [
+    { id: "sidebar", type: "column", size: { px: 268 }, min: 44, children: [
+      side("sidebar-top", "top", { px: 46 }),
+      { id: "sidebar-lists", type: "column", divider: { content: { mod: "sheet-side", props: { part: "divider" } }, px: 1 }, children: [
+        { ...side("spaces", "spaces", { weight: 1 }), min: 90 },
+        { ...side("agents", "agents", { weight: 1 }), min: 90 },
+      ] },
+      side("sidebar-footer", "foot", { px: 32 }),
+    ] },
+    { id: "work", type: "column", children: [
+      { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+      { id: "work-body", type: "row", children: [
+        { id: "sheet-left-margin", type: "row", size: { px: 8 }, children: [] },
+        { id: "sheet", type: "row", corners: { radii: [11, 11, 11, 11] }, children: [
+          { id: "main", type: "block", content: { tab: "active", pane: { gap: 1, border: { width: 1, color: "background" },
+            focus: { width: 1, color: "accent" }, veil: 0.15, lone: true,
+            header: { content: { mod: "sheet-pane" }, program_background: true, height: 32 } } } },
+          { id: "panel", type: "column", size: { px: 368 }, min: 280, children: [
+            { id: "panel-body", type: "stack", children: [
+              { id: "files", type: "block", content: { mod: "files", props: { bare: true } } },
+              { id: "changes", type: "block", content: { mod: "changes", props: { bare: true } } },
+            ] },
+          ] },
+        ] },
+        { id: "sheet-right-margin", type: "row", size: { px: 8 }, children: [] },
+      ] },
+      { id: "work-bottom", type: "row", size: { px: 8 }, children: [] },
+    ] },
+  ],
+});
+const jqCrew = (doc) => JSON.parse(execFileSync("jq", ["--argjson", "addCrew", "true", "-f", filter], { input: JSON.stringify(doc) }));
+const sheetSpaces = { mod: "sheet-side", props: { part: "spaces" } };
+const lists = (doc) => all(doc).find((n) => n.id === "sidebar-lists").children;
+
+test("sheet form: Crew above sheet-side agents is made calm like the old form", () => {
+  const doc = sheetMain();
+  doc.children[0].children[1].children.splice(1, 0, block("crew", "harbormaster", { role: "crew" }));
+  const out = jq(doc);
+  assert.deepEqual(lists(out).map((c) => c.id), ["crew", "spaces"]);
+  assert.deepEqual(lists(out)[1].content, sheetSpaces);
+  assert.deepEqual(lists(out)[1].size, { weight: 0.5 });
+  assert.equal(lists(out)[1].min, 90);
+  assert.equal(lists(out)[0].content.props.needs, "box");
+  assert.deepEqual(lists(out)[0].size, { weight: 1 });
+  assert.equal(all(out).some((n) => n.content?.props?.part === "agents"), false);
+  // the rest of Herdr's main is untouched
+  assert.deepEqual(out.options, doc.options);
+  assert.deepEqual(out.terminal_padding, doc.terminal_padding);
+  assert.equal(out.preview, doc.preview);
+  assert.deepEqual(out.children[1], doc.children[1]);
+  assert.deepEqual(ids(out).filter((i) => i.startsWith("sidebar-")), ["sidebar-top", "sidebar-lists", "sidebar-footer"]);
+  assert.deepEqual(jq(out), out);
+});
+
+test("sheet form: the real main's full shape gets Crew and is made calm, everything else kept", () => {
+  const doc = realSheetMain();
+  const out = jqCrew(doc);
+  assert.deepEqual(lists(out), [
+    { id: "crew", type: "block", size: { weight: 1 }, min: 90, content: { mod: "harbormaster", props: { role: "crew", needs: "box" } } },
+    { id: "spaces", type: "block", size: { weight: 0.5 }, min: 90, content: sheetSpaces },
+  ]);
+  const want = structuredClone(doc);
+  want.children[0].children[1].children = lists(out);
+  assert.deepEqual(out, want);
+  assert.deepEqual(jqCrew(out), out);
+  const sheetTest = (d) => execFileSync("jq", ["--argjson", "sheetTest", "true", "-f", filter], { input: JSON.stringify(d), encoding: "utf8" }).trim();
+  assert.equal(sheetTest(doc), "true");
+  assert.equal(sheetTest(herdrMain), "false");
+});
+
+test("addCrew leaves a layout with a Crew block of its own as the plain transform does", () => {
+  assert.deepEqual(jqCrew(main), jq(main));
+});
+
+test("sheet form: a picker becomes the sheet-side Spaces block; an old layout keeps the spaces mod", () => {
+  const doc = sheetMain();
+  doc.children[0].children[1].children = [block("crew", "harbormaster", { role: "crew", needs: "box" }), picker()];
+  const out = jqPicker(doc);
+  assert.deepEqual(lists(out)[1], { id: "spaces", type: "block", size: { weight: 0.5 }, min: 90, content: sheetSpaces });
+  const old = jqPicker({ id: "root", type: "column", children: [picker()] });
+  assert.deepEqual(old.children[0].content, { mod: "spaces" });
+});
+
+test("install: a fresh clone of the sheet main becomes calm instead of being left unchanged", () => {
+  const s = sandbox(realSheetMain());
+  const out = s.run();
+  assert.match(out, /made harbormaster-main the calm layout/);
+  const main = s.read("harbormaster-main.json");
+  assert.deepEqual(lists(main).map((c) => c.id), ["crew", "spaces"]);
+  assert.equal(lists(main)[0].content.props.needs, "box");
+  assert.deepEqual(lists(main)[1].content, sheetSpaces);
+  assert.equal(main.preview, "mods/sheet-tabs/preview.svg");
+});
+
+const oldClone = () => {
+  const s = sandbox();               // the stub clones the pre-sheet main first
+  s.run();
+  const bytes = readFileSync(s.file("harbormaster-main.json"), "utf8");
+  mkdirSync(s.file(".state"));
+  writeFileSync(s.file(".state/harbormaster-main.json"), '{"clicks":1}');
+  return { s, bytes };
+};
+const toSheet = (s) => {
+  writeFileSync(s.file("main.json"), JSON.stringify(realSheetMain()));
+  s.setClone(realSheetMain());
+};
+
+test("install: an old-style clone is rebuilt once from the sheet main, the old file and its clicks kept aside", () => {
+  const { s, bytes } = oldClone();
+  toSheet(s);
+  writeFileSync(s.file("harbormaster-main.json.old"), "an older one");
+  const out = s.run();
+  assert.match(out, /rebuilt harbormaster-main from Herdr's current main and made it calm .*the old file is harbormaster-main\.json\.old\.2\)/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json.old"), "utf8"), "an older one");
+  assert.equal(readFileSync(s.file("harbormaster-main.json.old.2"), "utf8"), bytes);
+  assert.equal(existsSync(s.file(".state/harbormaster-main.json")), false);
+  assert.equal(readFileSync(s.file(".state/harbormaster-main.json.old"), "utf8"), '{"clicks":1}');
+  const main = s.read("harbormaster-main.json");
+  assert.deepEqual(lists(main).map((c) => c.id), ["crew", "spaces"]);
+  assert.deepEqual(lists(main)[1].content, sheetSpaces);
+  // the user resizes Crew; later installs never redo it
+  lists(main)[0].size = { weight: 3 };
+  writeFileSync(s.file("harbormaster-main.json"), JSON.stringify(main));
+  const after = readFileSync(s.file("harbormaster-main.json"), "utf8");
+  const clones = s.clones();
+  assert.doesNotMatch(s.run(), /rebuilt/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), after);
+  assert.equal(s.clones(), clones);
+  assert.equal(existsSync(s.file("harbormaster-main.json.old.3")), false);
+});
+
+test("install: when the rebuild's clone is refused, the old layout and clicks come back and install goes on", () => {
+  const { s, bytes } = oldClone();
+  toSheet(s);
+  s.refuseClone();
+  const r = spawnSync("bash", [install], { env: s.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /could not clone Herdr's main to rebuild harbormaster-main.*kept it as it was/);
+  assert.doesNotMatch(r.stdout, /rebuilt/);
+  assert.match(r.stdout, /bound ctrl-shift-h|no keys\.json yet/);   // step 3 still ran
+  assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
+  assert.equal(readFileSync(s.file(".state/harbormaster-main.json"), "utf8"), '{"clicks":1}');
+  assert.equal(existsSync(s.file("harbormaster-main.json.old")), false);
+  assert.equal(existsSync(s.file(".state/harbormaster-main.json.old")), false);
+  s.refuseClone(false);
+  assert.match(s.run(), /rebuilt harbormaster-main/);
+});
+
+test("install: without layouts/main.json an old-style clone is left alone, with no probe clone", () => {
+  const { s, bytes } = oldClone();
+  s.setClone(realSheetMain());
+  const clones = s.clones();
+  assert.doesNotMatch(s.run(), /rebuilt/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
+  assert.equal(existsSync(s.file("harbormaster-main.json.old")), false);
+  assert.equal(s.clones(), clones);
+});
+
+test("install: an old-style clone while layouts/main.json is the old design too is left alone", () => {
+  const { s, bytes } = oldClone();
+  writeFileSync(s.file("main.json"), JSON.stringify(herdrMain));
+  const clones = s.clones();
+  assert.doesNotMatch(s.run(), /rebuilt/);
+  assert.equal(readFileSync(s.file("harbormaster-main.json"), "utf8"), bytes);
+  assert.equal(s.clones(), clones);
 });
