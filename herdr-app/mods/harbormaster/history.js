@@ -15,6 +15,27 @@ const HISTORY_TIMEOUT = 20000;
 
 const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+const num = (v) => Number(v) || 0;
+
+// A run's tokens summed by (kind, model) from by_agent entries (status.json's snake_case or data.js's
+// camelCase counts), each model with its own kind, else its agent's: [{kind, model, input, output,
+// cache_read, cache_write}]. Null when no agent carries models (an older status.json).
+function sumModels(byAgent) {
+  const withModels = (Array.isArray(byAgent) ? byAgent : []).filter((a) => Array.isArray(a?.models));
+  if (!withModels.length) return null;
+  const by = new Map();
+  for (const a of withModels) {
+    for (const m of a.models) {
+      const kind = m?.kind || a.kind || null, model = m?.model || null;
+      const key = `${kind}\u0000${model}`;
+      const x = by.get(key) ?? { kind, model, input: 0, output: 0, cache_read: 0, cache_write: 0 };
+      x.input += num(m?.input); x.output += num(m?.output);
+      x.cache_read += num(m?.cache_read ?? m?.cacheRead); x.cache_write += num(m?.cache_write ?? m?.cacheWrite);
+      by.set(key, x);
+    }
+  }
+  return [...by.values()];
+}
 
 // The history line for a run, from its timing (timing.sh's JSON, or null), its resources
 // (.resources.json, or null) and the run read by data.js. Missing pieces are null.
@@ -40,11 +61,17 @@ export function buildLine(run, timing, resources, closedMs, now = Date.now()) {
   for (const [p, v] of Object.entries(resources?.programs ?? {})) programs[p] ??= { cpu_s: v.cpu_s ?? null, peak_rss_mb: null };
   // run.tokens is re-read every 5 s; timing's copy of status.json may be minutes old.
   const t = timing?.tokens ?? null;
-  const tokens = run.tokens && Number(run.tokens.total) > 0
+  const live = run.tokens && Number(run.tokens.total) > 0;
+  const tokens = live
     ? { total: run.tokens.total, input: run.tokens.input, output: run.tokens.output, cache_read: run.tokens.cacheRead, cache_write: run.tokens.cacheWrite }
     : t && Number(t.total) > 0
       ? { total: Number(t.total), input: Number(t.input) || 0, output: Number(t.output) || 0, cache_read: Number(t.cache_read) || 0, cache_write: Number(t.cache_write) || 0 }
       : null;
+  // The per-model split (each with its agent kind); absent when no agent recorded models.
+  if (tokens) {
+    const models = sumModels(live ? run.tokens.byAgent : t?.by_agent);
+    if (models) tokens.models = models;
+  }
   return {
     v: 1,
     run: run.dir, folder: run.folder ?? null, branch: run.branch ?? null, type: run.type ?? null,

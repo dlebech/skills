@@ -279,3 +279,20 @@ test("buildLine counts a command's terminal for its agent, and a terminal timing
   // Every terminal's CPU is in some agent.
   assert.equal(l.agents.reduce((s, a) => s + (a.cpu_s ?? 0), 0), 40 + 60 + 7 + 3 + 2);
 });
+
+test("buildLine keeps the per-model split, summed by kind and model across agents; older status.json has none", () => {
+  const mk = (kind, model, input, output) => ({ kind, models: [{ model, input, output, cache_read: 5, cache_write: 1 }] });
+  const withModels = { total: 1000, input: 10, output: 20, cache_read: 900, cache_write: 70,
+    by_agent: [mk("claude", "claude-opus-5-5", 3, 4), mk("claude", "claude-opus-5-5", 2, 1), mk("pi", "claude-opus-5-5", 1, 1), { kind: "agy" }] };
+  const run = { ...mkRun(tmpdir(), "models-unused"), dir: "/x/skills/feat" };
+  const l = buildLine(run, { ...timing, tokens: withModels }, resources, run.away.at, 1);
+  assert.deepEqual(l.tokens.models, [
+    { kind: "claude", model: "claude-opus-5-5", input: 5, output: 5, cache_read: 10, cache_write: 2 },
+    { kind: "pi", model: "claude-opus-5-5", input: 1, output: 1, cache_read: 5, cache_write: 1 }]);
+  // The live run's data.js shape (camelCase byAgent) wins when it has tokens.
+  const live = { ...run, tokens: { total: 9, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, byAgent: [mk("claude", "m", 1, 1)] } };
+  assert.equal(buildLine(live, null, null, 1, 1).tokens.models[0].model, "m");
+  // Older: no models key; the line stays one JSON object.
+  assert.equal("models" in buildLine(run, timing, resources, run.away.at, 1).tokens, false);
+  assert.ok(!JSON.stringify(l).includes("\n"));
+});

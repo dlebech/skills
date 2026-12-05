@@ -47,20 +47,20 @@ def session(table, sid, directory, parent=None):
 n = [0]
 def tokens(i, o, r, w, reasoning=0):
     return {"input": i, "output": o, "reasoning": reasoning, "cache": {"read": r, "write": w}}
-def v1(sid, role, when, tk=None):
+def v1(sid, role, when, tk=None, model=("anthropic", "claude-sonnet-5-5")):
     n[0] += 1
-    d = {"role": role}
+    d = {"role": role, "providerID": model[0], "modelID": model[1]}
     if tk: d["tokens"] = tk
     c.execute("insert into message values (?, ?, ?, ?, ?)", ("m%d" % n[0], sid, t0 + when, t0 + when, json.dumps(d)))
 def v2(sid, typ, when, tk=None):
     n[0] += 1
-    d = {"time": {"created": t0 + when}}
+    d = {"time": {"created": t0 + when}, "model": {"id": "gpt-5", "providerID": "openai"}}
     if tk: d["tokens"] = tk
     c.execute("insert into session_message values (?, ?, ?, ?, ?, ?, ?)", ("m%d" % n[0], sid, typ, n[0], t0 + when, t0 + when, json.dumps(d)))
 session("session", "ses_A", wt + "/xx-t1")
 v1("ses_A", "user", 1000)
 v1("ses_A", "assistant", 2000, tokens(10, 20, 30, 40, reasoning=5))
-v1("ses_A", "assistant", 3000, tokens(1, 2, 3, 4))
+v1("ses_A", "assistant", 3000, tokens(1, 2, 3, 4), model=("openai", "gpt-5"))   # a model switch
 v1("ses_A", "assistant", -5000, tokens(1000, 1000, 1000, 1000))     # before the run started
 session("session_v2", "ses_B", wt + "/xx-t2")
 v2("ses_B", "user", 1000)
@@ -92,6 +92,12 @@ check "total" 1154 "$(count .total)"
 check "by agent" '[["orchestrator",28],["xx-t2",1007],["xx-t1",115],["integration",4]]' \
   "$(count '[.by_agent[] | [.name, .total]] | sort_by(if .[0] == "orchestrator" then 0 else 1 end, -.[1])')"
 check "rerun is the same" 1154 "$(count .total)"
+check "kind" '["opencode","opencode","opencode","opencode"]' "$(count '[.by_agent[].kind]')"
+check "models of a switching agent, largest first" \
+  '[{"kind":"opencode","model":"anthropic/claude-sonnet-5-5","input":10,"output":25,"cache_read":30,"cache_write":40},{"kind":"opencode","model":"openai/gpt-5","input":1,"output":2,"cache_read":3,"cache_write":4}]' \
+  "$(count '.by_agent[] | select(.name == "xx-t1") | .models')"
+check "v2 model object is provider/id" '["openai/gpt-5"]' "$(count '.by_agent[] | select(.name == "xx-t2") | [.models[].model]')"
+check "models sum to the agent's counts" true "$(count '[.by_agent[] | (.models | map(.input + .output + .cache_read + .cache_write) | add) == .total] | all')"
 
 # A message added later is counted once more, and the earlier ones are not counted again.
 python3 - "$OPENCODE_DATA_DIR/opencode.db" "$(date -u -d "$started" +%s%3N)" <<'PY'
@@ -133,6 +139,26 @@ rm -rf "$run/.tokens"; echo garbage >"$OPENCODE_DATA_DIR/opencode.db"
 "$tokens" --print "$run" >/dev/null 2>&1; check "a corrupt database fails" 1 $?
 cp "$tmp/good.db" "$OPENCODE_DATA_DIR/opencode.db"
 check "and recovers (the cache was wiped, so the deleted message is gone)" 1554 "$(count .total)"
+
+# A cache from before models were kept (5-field rows, no format on the .at line) is read again
+# with its models, and a message deleted since stays counted, with an unknown model.
+python3 - "$OPENCODE_DATA_DIR/opencode.db" "$(date -u -d "$started" +%s%3N)" <<'PY'
+import sqlite3, sys, json
+c = sqlite3.connect(sys.argv[1]); t = int(sys.argv[2]) + 9000
+c.execute("insert into message values ('m_gone', 'ses_A', ?, ?, ?)",
+          (t, t, json.dumps({"role": "assistant", "providerID": "openai", "modelID": "gpt-5", "tokens": {"input": 1, "output": 1, "reasoning": 0, "cache": {"read": 1, "write": 1}}})))
+c.commit()
+PY
+count .total >/dev/null
+for f in "$run"/.tokens/opencode_*.tsv; do awk -F'\t' -v OFS='\t' '{ print $1, $3, $4, $5, $6 }' "$f" >"$f.o" && mv "$f.o" "$f"; done
+for f in "$run"/.tokens/opencode_*.at; do awk -F'\t' -v OFS='\t' '{ NF = 7; print }' "$f" >"$f.o" && mv "$f.o" "$f"; done
+before=$(count .total)
+python3 -c "
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute(\"delete from message where id = 'm_gone'\"); c.commit()" "$OPENCODE_DATA_DIR/opencode.db"
+check "an old-format cache keeps a deleted message's tokens" "$before" "$(count .total)"
+check "and models are filled in (the deleted message's, and one with none, are null)" '[[null,101],["anthropic/claude-sonnet-5-5",10],["openai/gpt-5",1]]' \
+  "$(count '.by_agent[] | select(.name == "xx-t1") | [.models[]|[.model,.input]]')"
 
 # No database: nothing from opencode, and no failure.
 rm -rf "$run/.tokens"; check "no opencode data" 0 "$(OPENCODE_DATA_DIR=$tmp/none count .total)"
