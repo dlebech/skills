@@ -101,7 +101,7 @@ function closedHeader(view, t, closed) {
 function closedHeaderRow(view, t, closed) {
   const toggle = h_flex().id("finished-toggle").gap(6).items_center().cursor_pointer()
     .hover((st) => st.text_color(t.foreground))
-    .on_click((_e, cx) => { view.showDone = !view.showDone; view.confirm = view.confirm?.key === BULK_KEY ? null : view.confirm; cx.notify(); })
+    .on_click((_e, cx) => { view.showDone = !view.showDone; view.closedShown = null; view.confirm = view.confirm?.key === BULK_KEY ? null : view.confirm; cx.notify(); })
     .child(svg(`mods/harbormaster/chevron-${view.showDone ? "down" : "right"}.svg`).size(11))
     .child(`${closed.length} closed`);
   const head = h_flex().flex_wrap().pt(6).px(4).gap(6).items_center().text_size(11).text_color(t.dim).child(toggle);
@@ -163,6 +163,21 @@ function totalsLine(t, parts) {
   return row;
 }
 
+// The closed runs drawn at once when unfolded; more a page at a time. A card costs a few ms to
+// draw, and with a hundred closed runs (two machines' worth) the whole list ran past the 50 ms a
+// render may take, so the Bridge showed "This view could not be rendered" instead.
+export const CLOSED_PAGE = 20;
+export function closedCards(view, t, closed, ctx) {
+  const n = Math.min(closed.length, view.closedShown ?? CLOSED_PAGE);
+  const left = closed.length - n;
+  const cards = closed.slice(0, n).map((r) => card(view, t, r, ctx, true));
+  if (left <= 0) return cards;
+  return [...cards, div().id("closed-more").px(4).h(26).flex().items_center().text_size(11).text_color(t.muted).cursor_pointer()
+    .hover((st) => st.text_color(t.foreground))
+    .on_click((_e, cx) => { view.closedShown = n + CLOSED_PAGE; cx.notify(); })
+    .child(`Show ${Math.min(left, CLOSED_PAGE)} more (${plural(left, "older closed run")})`)];
+}
+
 // The Bridge: a fixed header (title, totals, Stats, toasts), then one scrolling body of two columns (one when narrow).
 // Left: the queue, Open runs (a line each, unfolding to the card), Done, the closed runs. Right: Parked, This week, the captain.
 export function cards(view, t, runs, errors) {
@@ -179,7 +194,7 @@ export function cards(view, t, runs, errors) {
     .child(openBlock(view, t, g.open, ctx, narrow))
     .children([doneBlock(view, t, g.done, ctx, narrow)].filter(Boolean))
     .when(g.closed.length > 0, (el) => el.child(closedHeader(view, t, g.closed)))
-    .when(Boolean(view.showDone), (el) => el.children(g.closed.map((r) => card(view, t, r, ctx, true))))
+    .when(Boolean(view.showDone), (el) => el.children(closedCards(view, t, g.closed, ctx)))
     .children(noteRows(view, t, false))
     .when(errors.length > 0, (el) => el.child(div().px(4).text_size(11).text_color(t.blocked).child(errors.join("\n"))));
   const right = v_flex().id("bridge-right").gap(10).min_w(0)

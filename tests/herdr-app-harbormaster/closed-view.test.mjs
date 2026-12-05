@@ -15,6 +15,7 @@ import { find } from "gpui-kit";
 import { withRoot } from "./root.mjs";
 import { loadRuns } from "../../herdr-app/mods/harbormaster/data.js";
 import Harbormaster from "../../herdr-app/mods/harbormaster/main.js";
+import { CLOSED_PAGE } from "../../herdr-app/mods/harbormaster/overview.js";
 
 const N = 120;
 const text = (e) => (e && typeof e === "object" && "kids" in e ? e.kids.map(text).join("") : typeof e === "string" ? e : "");
@@ -59,9 +60,10 @@ before(async () => {
 after(() => rmSync(root, { recursive: true, force: true }));
 
 // The overview as Harbormaster.render draws it, Closed unfolded or not.
-function draw(showDone) {
+// `closedShown`: how many closed cards to draw (all of them unless a test asks for the first page).
+function draw(showDone, closedShown = N) {
   const hm = new Harbormaster();
-  Object.assign(hm, { runs, errors: [], decisions: [], folds: new Map(), busy: {}, size: { width: 600 }, showDone, load: async () => {} });
+  Object.assign(hm, { runs, errors: [], decisions: [], folds: new Map(), busy: {}, size: { width: 600 }, showDone, closedShown, load: async () => {} });
   sharedReads.clear();
   const a = performance.now();
   const el = hm.render(cx);
@@ -76,6 +78,25 @@ test(`Closed unfolded with ${N} closed runs: each card drawn, each shared key re
   for (const [key, n] of reads) assert.equal(n, 1, `${key} read ${n} times in one draw`);
   // Node draws it in a few ms; this only catches something gone quadratic.
   assert.ok(ms < 1000, `drawn in ${ms.toFixed(0)} ms`);
+});
+
+test(`Closed unfolded draws ${CLOSED_PAGE} cards, newest first, then Show more adds a page at a time`, () => {
+  const hm = new Harbormaster();
+  Object.assign(hm, { runs, errors: [], decisions: [], folds: new Map(), busy: {}, size: { width: 600 }, showDone: true, load: async () => {} });
+  const count = (el) => runs.filter((r) => find(el, `run-${r.key}`)).length;
+  let el = hm.render(cx);
+  assert.equal(count(el), CLOSED_PAGE);
+  assert.ok(find(el, "run-" + runs.find((r) => r.branch === "feat-1").key), "the newest closed run is on the first page");
+  assert.equal(text(find(el, "closed-more")), `Show ${CLOSED_PAGE} more (${N - CLOSED_PAGE} older closed runs)`);
+  find(el, "closed-more").click({}, cx);
+  el = hm.render(cx);
+  assert.equal(count(el), 2 * CLOSED_PAGE);
+  hm.closedShown = N;
+  assert.equal(find(hm.render(cx), "closed-more"), null, "no Show more once every card is drawn");
+  // Folding forgets the pages: the next unfold draws one page again.
+  find(el, "finished-toggle").click({}, cx);
+  find(hm.render(cx), "finished-toggle").click({}, cx);
+  assert.equal(count(hm.render(cx)), CLOSED_PAGE);
 });
 
 test("a closed card still shows its facts: Closed, when and why, its PR, issue and level tags", () => {

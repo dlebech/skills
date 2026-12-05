@@ -35,3 +35,9 @@ _Avoid_: ping, notify
 **Bridge**:
 Harbormaster's one view of everything: what waits on you, your open runs, parked runs, this week's figures and the captain. It works with no captain running.
 _Avoid_: overview, runs overview, dashboard, captain view
+
+### Agents
+
+**Agent kind**:
+The program an agent or orchestrator runs (claude, pi, opencode, …): the `kind` in `orchestrator.json`, `sessions` and the token counts; not an inbox message's kind.
+_Avoid_: program type, agent type

@@ -5,7 +5,7 @@
 // Run: node --import ./loader.mjs --test stats.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseHistory, summaryOf, mergeRuns, acrossRuns, liveGroups, isRunProp, taskOfName, timingOrder, refreshTimings, cats, addCats, catTotal, tokenParts,
+import { parseHistory, summaryOf, openSummaries, mergeRuns, acrossRuns, liveGroups, isRunProp, taskOfName, timingOrder, refreshTimings, cats, addCats, catTotal, tokenParts,
   liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, foldQuiet, createSteady, sig2 } from "../../herdr-app/mods/harbormaster/statsdata.js";
 import { tokenShort, tokenHeadline } from "../../herdr-app/mods/harbormaster/context.js";
 
@@ -50,6 +50,15 @@ test("history: tasks, agents, tokens and resources keep their numbers; zero cate
   assert.equal(r.agents[0].cpu_s, null);
   assert.deepEqual(tokenParts(r.tokens), { fresh: 20, cached: 80 });
   assert.equal(r.resources.programs["test runner"].cpu_s, 4);
+});
+
+test("history: a line whose tokens carry the per-model split reads the usual tokens", () => {
+  const [r] = parseHistory(line({
+    run: "/r/a",
+    tokens: { total: 100, input: 1, output: 9, cache_read: 80, cache_write: 10,
+      models: [{ kind: "claude", model: "claude-opus-5-5", input: 1, output: 9, cache_read: 80, cache_write: 10 }] },
+  }));
+  assert.deepEqual(r.tokens, { total: 100, input: 1, output: 9, cache_read: 80, cache_write: 10 });
 });
 
 test("category helpers: missing keys are 0", () => {
@@ -151,6 +160,36 @@ test("mergeRuns: a closed run in the history shows once, as its line; an open on
   // A history line from another machine is another run.
   const other = parseHistory(line({ run: "/r/old", started: "2026-11-09T00:00:00Z" }), "box");
   assert.equal(mergeRuns(open, other).length, 3);
+});
+
+test("openSummaries: a closed run the history has is skipped, a put-away run's summary reused until its figures change", () => {
+  const closedAt = Date.parse("2026-11-10T00:00:00Z"), startedAt = Date.parse("2026-11-09T00:00:00Z");
+  const old = { ...run, key: ":/r/old", dir: "/r/old", away: { how: "closed", at: closedAt }, started: startedAt };
+  const unrecorded = { ...run, key: ":/r/new", dir: "/r/new", away: { how: "closed", at: closedAt }, started: startedAt };
+  const parked = { ...run, key: ":/r/p", dir: "/r/p", away: { how: "parked", at: closedAt }, started: startedAt };
+  const history = parseHistory(line({ run: "/r/old", started: "2026-11-09T00:00:00Z" }), null);
+  const timings = new Map([[run.key, timing]]);
+  const tOf = (r) => timings.get(r.key) ?? null, rOf = (r) => (r.key === run.key ? res : null);
+  const first = openSummaries([run, old, unrecorded, parked], history, tOf, rOf);
+  assert.deepEqual(first.open.map((s) => s.run), ["/r/live", "/r/new", "/r/p"]);
+  // The same rows mergeRuns gives from every summary.
+  const all = [run, old, unrecorded, parked].map((r) => summaryOf(r, tOf(r), rOf(r)));
+  assert.deepEqual(mergeRuns(first.open, history).map((s) => s.key), mergeRuns(all, history).map((s) => s.key));
+  // A new poll: new run objects, the same files. Every summary is kept.
+  const again = openSummaries([{ ...run }, { ...unrecorded }, { ...parked }], history, tOf, rOf, first.memo);
+  for (const i of [0, 1, 2]) assert.equal(again.open[i], first.open[i]);
+  // A token count or a Status line written after it was put away: worked out again (status.json's `updated` unchanged).
+  const counted = openSummaries([{ ...parked, tokens: { ...parked.tokens, total: 99 } }], history, tOf, rOf, again.memo).open[0];
+  assert.notEqual(counted, first.open[2]);
+  assert.equal(counted.tokens.total, 99);
+  assert.notEqual(openSummaries([{ ...parked, statusLine: "finished" }], history, tOf, rOf, again.memo).open[0], first.open[2]);
+  // Its timing read anew: worked out again.
+  timings.set(parked.key, { ...timing });
+  assert.notEqual(openSummaries([parked], history, tOf, rOf, again.memo).open[0], first.open[2]);
+  // Resumed (no longer away): never taken from the memo.
+  assert.notEqual(openSummaries([{ ...unrecorded, away: null }], history, tOf, rOf, again.memo).open[0], first.open[1]);
+  // Another machine's history line does not cover it.
+  assert.equal(openSummaries([old], parseHistory(line({ run: "/r/old", started: "2026-11-09T00:00:00Z" }), "box"), tOf, rOf).open.length, 1);
 });
 
 test("acrossRuns: groups sorted by working time, not by idle or done time", () => {

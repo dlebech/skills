@@ -6,7 +6,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { CATEGORIES, cachedTiming, durationText } from "./timing.js";
 import { resourcesOf, resourceSnapshot, otherProcesses, memText, HOT } from "./resources.js";
-import { summaryOf, mergeRuns, acrossRuns, liveGroups, createSteady, cachedHistory, catTotal, addCats, isRunProp,
+import { openSummaries, mergeRuns, acrossRuns, liveGroups, createSteady, cachedHistory, catTotal, addCats, isRunProp,
   liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, QUIET_CPU } from "./statsdata.js";
 import { facts, orchestratorsOf, workersOf, captainOf } from "./live.js";
 import { props } from "herdr";
@@ -403,8 +403,10 @@ export function statsRuns(view) {
   const refs = [view.runs, cachedHistory(), ...view.runs.flatMap((r) => [cachedTiming(r), resourcesOf(r)?.sampled_ms])];
   const memo = view.statsMemo;
   if (memo && memo.refs.length === refs.length && memo.refs.every((x, i) => x === refs[i])) return memo.data;
-  const open = view.runs.map((r) => summaryOf(r, cachedTiming(r), resourcesOf(r)));
-  const data = { runs: mergeRuns(open, cachedHistory()), across: {} };
+  const history = cachedHistory();
+  const { open, memo: summaries } = openSummaries(view.runs, history, cachedTiming, resourcesOf, view.statsSummaries);
+  view.statsSummaries = summaries;
+  const data = { runs: mergeRuns(open, history), across: {} };
   view.statsMemo = { refs, data };
   return data;
 }

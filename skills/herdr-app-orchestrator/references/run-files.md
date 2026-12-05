@@ -31,6 +31,8 @@ and it keeps nothing the files do not.
 
 The root also holds `.captain-decisions.json`, the captain's own open decisions (below).
 
+An agent's or orchestrator's `kind`, in these files, is the program it runs (`claude`, `pi`, `opencode`, …); an inbox message's kind is another thing (below).
+
 ## question.md
 
 The orchestrator writes it atomically (`.question.tmp`, then `mv`) when it needs you, and
@@ -435,14 +437,25 @@ last one; run `tokens.sh <run-directory>` by hand to see why, which also writes 
 
 ```json
 {"total": 26222515, "input": 588, "output": 212199, "cache_read": 25133155, "cache_write": 876573,
- "by_agent": [{"name": "orchestrator", "total": 8844538, "input": 120, "output": 61000, "cache_read": 8500000, "cache_write": 283418},
-              {"name": "pda-t1", "total": 4690650, "input": 40, "output": 30000, "cache_read": 4600000, "cache_write": 60610}],
+ "by_agent": [{"name": "orchestrator", "kind": "claude", "total": 8844538, "input": 120, "output": 61000, "cache_read": 8500000, "cache_write": 283418,
+               "models": [{"kind": "claude", "model": "claude-opus-5-5", "input": 120, "output": 61000, "cache_read": 8500000, "cache_write": 283418}]},
+              {"name": "pda-t1", "kind": "opencode", "total": 4690650, "input": 40, "output": 30000, "cache_read": 4600000, "cache_write": 60610,
+               "models": [{"kind": "opencode", "model": "anthropic/claude-sonnet-5-5", "input": 30, "output": 25000, "cache_read": 4000000, "cache_write": 50000},
+                          {"kind": "opencode", "model": "openai/gpt-5", "input": 10, "output": 5000, "cache_read": 600000, "cache_write": 10610}]}],
  "updated": "2026-11-16T09:02:56Z"}
 ```
 
 `total` is the sum of the four kinds, as Harbormaster's context size is; each agent has the four kinds too
 (a count from before that lacks them shows its bar in one colour); `by_agent` lists the
-orchestrator first, then agents by size. A count only grows: one lower than the count already in
+orchestrator first, then agents by size. Each agent also has `kind`, the program whose session files
+the counts came from (`claude`, `pi`, `opencode`; agy and copilot sessions are not counted yet; the one with most tokens if a name has
+sessions of two; `null` if unknown), and `models`, its four counts split by the kind and model of each
+response, largest first, so an agent that switched models (Claude Code's `/model`) counts each
+response for its own; the four sums over `models` equal the agent's counts. A model is as the source
+names it: Claude Code's `message.model` (its own `<synthetic>` messages, and any response without one,
+are `null`), pi's `<provider>/<model>` from the assistant message, opencode's
+`<providerID>/<modelID>`; `null` when unknown. Each `models` row carries its own `kind`, so a name
+with sessions of two programs keeps each row's program, not only the agent's. A count from before `models` existed lacks the fields. A count only grows: one lower than the count already in
 `status.json` is never written. What it counts, from the session files on this computer, and only
 messages from orchestrator.json's `started` on (what a session said before the run, or an older run
 that used the same prefix, is not this run's):
@@ -481,7 +494,9 @@ once cached stay, so a message opencode deletes later still counts.
 
 `.tokens/` keeps, per session file, the usage rows read so far and an `.at` line: how far it read, the
 file's inode and mtime, the run start used, a checksum of its first 4 kB and of the 256 bytes before
-that point, and the agent's name. A rerun reads only bytes added since, up to the last whole line, and
+that point, the agent's name and kind, and the row format (`2`: each row carries its model; a cache
+without it is read whole again, keeping the old rows of a file deleted since under an unknown model).
+A rerun reads only bytes added since, up to the last whole line, and
 rereads a file that was replaced, shrank or was rewritten. The count sums every cached file, so a
 session file deleted later (Claude Code removes old ones after `cleanupPeriodDays`, 30 by default)
 still counts. When no session file is newer than the last count and none came or went, a count less
@@ -541,7 +556,8 @@ known is `null`:
  "tasks": [{"id": "t1", "total": 900, "categories": {}, "cpu_s": 120.5, "peak_rss_mb": 800.0}],
  "agents": [{"name": "impl-x-t1", "role": "impl", "task": "t1", "kind": "claude", "total": 900, "categories": {},
              "cpu_s": 120.5, "peak_rss_mb": 800.0, "avg_rss_mb": 500.0}],
- "tokens": {"total": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0},
+ "tokens": {"total": 0, "input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+            "models": [{"kind": "claude", "model": "claude-opus-5-5", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0}]},
  "resources": {"cpu_s": 0, "peak_rss_mb": 0, "avg_rss_mb": 0, "estimated": false, "programs": {"test runner": {"cpu_s": 0, "peak_rss_mb": 0}}},
  "recorded": "<ISO>"}
 ```
@@ -556,6 +572,9 @@ known is `null`:
   delete finds the first closing's line and writes nothing.
 - A closed run already closed when Harbormaster started is written at most one a minute per machine, one
   timing read at a time; one whose logs cannot be read is written without timing on its second failure.
+- `tokens.models` (from 2026-12-01) is the run's token split by program and model: its agents' `models` from
+  `status.json` `tokens.by_agent` summed by (`kind`, `model`), each row's own `kind`, else its agent's.
+  It is absent when no agent recorded models (older runs).
 - Agents are matched between timing (worktree names, labels like `impl-x-t1`) and resources (terminal names)
   by label or name; the orchestrator is the terminal with no parent. A task's `cpu_s` is its agents' sum and
   its `peak_rss_mb` the largest of theirs.

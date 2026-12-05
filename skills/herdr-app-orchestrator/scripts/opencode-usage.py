@@ -15,7 +15,7 @@ storage/ instead; those are not read.
                                      "id:<session>" for that session and its sub-sessions.
                                      The stamp changes when the session gets a message.
   rows <data-dir> <session> <since-ms>
-                                     (v2 compactions included) "<message>\t<input>\t<output>\t<cache read>\t<cache write>"
+                                     (v2 compactions included) "<message>\t<model>\t<input>\t<output>\t<cache read>\t<cache write>"
                                      for assistant messages created at or after since-ms
                                      (reasoning counts as output).
   first <data-dir> <directory> <ms>  the earliest session in that directory created at or
@@ -63,7 +63,14 @@ def usage(data, kind):
         return None
     c = t.get("cache") or {}
     m = d.get("model")
-    model = d.get("modelID") or (m.get("id") if isinstance(m, dict) else m) or ""
+    # "<providerID>/<modelID>": v1 messages carry both at the top, v2 ones a model object.
+    provider = d.get("providerID") or (m.get("providerID") if isinstance(m, dict) else "") or ""
+    model = d.get("modelID") or (m.get("id") or m.get("modelID") if isinstance(m, dict) else m) or ""
+    # Either may be a number, or hold a tab or newline that would split the row.
+    text = lambda v: str(v).replace("\t", " ").replace("\r", " ").replace("\n", " ") if v else ""
+    provider, model = text(provider), text(model)
+    if provider and model:
+        model = provider + "/" + model
     n = lambda v: int(v) if isinstance(v, (int, float)) else 0
     return (n(t.get("input")), n(t.get("output")) + n(t.get("reasoning")), n(c.get("read")), n(c.get("write")), model)
 
@@ -116,7 +123,7 @@ def cmd_rows(db, session, since):
             u = usage(data, messages)
             if u and i not in seen and created >= since:
                 seen.add(i)
-                print("%s\t%d\t%d\t%d\t%d" % ((i,) + u[:4]))
+                print("%s\t%s\t%d\t%d\t%d\t%d" % (i, u[4], u[0], u[1], u[2], u[3]))
 
 
 def cmd_first(db, directory, ms):
