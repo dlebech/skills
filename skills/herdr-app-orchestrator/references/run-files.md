@@ -31,6 +31,8 @@ and it keeps nothing the files do not.
 
 The root also holds `.captain-decisions.json`, the captain's own open decisions (below).
 
+An agent's or orchestrator's `kind`, in these files, is the program it runs (`claude`, `pi`, `opencode`, …); an inbox message's kind is another thing (below).
+
 ## question.md
 
 The orchestrator writes it atomically (`.question.tmp`, then `mv`) when it needs you, and

@@ -272,7 +272,8 @@ for i in "${!oc_names[@]}"; do
 done
 
 # Usage rows "<id>\t<model>\t<input>\t<output>\t<cache read>\t<cache write>" from transcript
-# lines; the model is empty when unknown. A new kind adds a case here and in `add`.
+# lines; the model is empty when unknown. A new kind adds a case here and one where its
+# files are listed (the loops above that call `add`).
 parse() {
   case $1 in
     claude) grep -aF -e '"usage"' | jq -rR --arg since "$2" 'fromjson?
@@ -285,7 +286,7 @@ parse() {
       | select(.type == "message" and .message.role == "assistant" and .message.usage != null)
       | select($since == "-" or (.timestamp // "") >= $since)
       | .message.usage as $u
-      | ["pi:\($session):\(.id)", ([.message.provider // empty, .message.model // empty] | join("/")), $u.input // 0, $u.output // 0, $u.cacheRead // 0, $u.cacheWrite // 0]
+      | ["pi:\($session):\(.id)", (if .message.model then ([.message.provider // empty, .message.model] | join("/")) else "" end), $u.input // 0, $u.output // 0, $u.cacheRead // 0, $u.cacheWrite // 0]
       | @tsv' ;;
   esac
 }

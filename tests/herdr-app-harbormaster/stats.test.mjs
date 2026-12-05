@@ -52,6 +52,15 @@ test("history: tasks, agents, tokens and resources keep their numbers; zero cate
   assert.equal(r.resources.programs["test runner"].cpu_s, 4);
 });
 
+test("history: a line whose tokens carry the per-model split reads the usual tokens", () => {
+  const [r] = parseHistory(line({
+    run: "/r/a",
+    tokens: { total: 100, input: 1, output: 9, cache_read: 80, cache_write: 10,
+      models: [{ kind: "claude", model: "claude-opus-5-5", input: 1, output: 9, cache_read: 80, cache_write: 10 }] },
+  }));
+  assert.deepEqual(r.tokens, { total: 100, input: 1, output: 9, cache_read: 80, cache_write: 10 });
+});
+
 test("category helpers: missing keys are 0", () => {
   assert.deepEqual(cats({ a: 1, b: 0, c: "x", d: "2" }), { a: 1, d: 2 });
   assert.deepEqual(addCats({ a: 1 }, { a: 2, b: 3 }), { a: 3, b: 3 });

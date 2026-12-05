@@ -86,16 +86,23 @@ export function parseHistory(text, machine = null) {
   return [...byKey.values()];
 }
 
+// An open run's start (timing.sh's, else data.js's) and whether it was closed, as summaryOf
+// gives them; openSummaries' inHistory test uses the same, so the two cannot drift apart.
+const startedOf = (run, timing) => timing?.start ?? (run.started ? new Date(run.started).toISOString() : null);
+const isClosed = (run) => run.away?.how === "closed" && Boolean(run.away.at);
+
 // An open run (data.js) with its timing (timing.sh's JSON or null) and its .resources.json (or
 // null) → the shared shape. Terminals go to agents and tasks by attribute.js, as in the history.
+// openSummaries reuses a summary while summaryInputs stay the same: a field of `run` read here
+// must be in summaryInputs too.
 export function summaryOf(run, timing, res) {
   const all = attributeResources(arr(timing?.agents).map(agentOf), res?.agents, run.prefix ?? null).map(agentOf);
   const tasks = taskResources(arr(timing?.tasks), all).map(taskOf);
   return {
     key: run.key, source: "open", live: !run.away, machine: run.machine ?? null,
     run: run.dir, folder: run.folder || null, branch: run.branch, type: run.type ?? null, topic: run.topic ?? null,
-    started: timing?.start ?? (run.started ? new Date(run.started).toISOString() : null), ended: timing?.end ?? null,
-    closed: run.away?.how === "closed" && run.away.at ? new Date(run.away.at).toISOString() : null,
+    started: startedOf(run, timing), ended: timing?.end ?? null,
+    closed: isClosed(run) ? new Date(run.away.at).toISOString() : null,
     status: run.statusLine ?? null, tasks_merged: recordedCounts(run).done, tasks_planned: recordedCounts(run).planned,
     wall: num(timing?.wall), critical_path: cats(timing?.critical_path), categories: cats(timing?.categories),
     tasks, agents: all, tokens: tokensOf(run.tokens) ?? tokensOf(timing?.tokens), resources: resourcesOfLine(res), timed: Boolean(timing),
@@ -114,7 +121,7 @@ const startsByRun = (history) => {
 const inHistory = (starts, machine, dir, closed, started) => Boolean(closed) && (starts.get(whereOf(machine, dir)) ?? []).some((s) => sameStart(s, started));
 
 // Everything in a run that summaryOf reads, but for its timing and resources: a summary is reused
-// only while each of these is the same.
+// only while each of these is the same. Kept by hand: a field summaryOf starts reading goes here too.
 const summaryInputs = (r, timing, res) => {
   const c = recordedCounts(r);
   return [timing, res?.sampled_ms, r.away?.how, r.away?.at, r.updated, r.started, r.statusLine, r.tokens?.total, c.done, c.planned,
@@ -131,8 +138,7 @@ export function openSummaries(runs, history, timingOf, resOf, memo = new Map()) 
   const open = [], next = new Map();
   for (const r of runs) {
     const timing = timingOf(r), res = resOf(r);
-    const started = timing?.start ?? (r.started ? new Date(r.started).toISOString() : null);
-    if (inHistory(starts, r.machine, r.dir, r.away?.how === "closed" && r.away.at, started)) continue;
+    if (inHistory(starts, r.machine, r.dir, isClosed(r), startedOf(r, timing))) continue;
     const inputs = summaryInputs(r, timing, res);
     const kept = memo.get(r.key);
     const s = kept && kept.inputs.length === inputs.length && kept.inputs.every((x, i) => x === inputs[i]) ? kept.s : summaryOf(r, timing, res);

@@ -160,6 +160,19 @@ check "an old-format cache keeps a deleted message's tokens" "$before" "$(count 
 check "and models are filled in (the deleted message's, and one with none, are null)" '[[null,101],["anthropic/claude-sonnet-5-5",10],["openai/gpt-5",1]]' \
   "$(count '.by_agent[] | select(.name == "xx-t1") | [.models[]|[.model,.input]]')"
 
+# A model that is a number, or holds a tab or newline, still counts, on one row.
+python3 - "$OPENCODE_DATA_DIR/opencode.db" "$(date -u -d "$started" +%s%3N)" <<'PY'
+import sqlite3, sys, json
+c = sqlite3.connect(sys.argv[1]); t = int(sys.argv[2]) + 9800
+for n, (p, m) in enumerate([("openai", 5), ("acme", "x\ty\nz")]):
+    c.execute("insert into session_message values (?, 'ses_C', 'assistant', ?, ?, ?, ?)",
+              ("m_odd%d" % n, 100 + n, t, t, json.dumps({"model": {"id": m, "providerID": p},
+               "tokens": {"input": 1, "output": 1, "reasoning": 0, "cache": {"read": 1, "write": 1}}})))
+c.commit()
+PY
+check "odd models are text on one row" '[["acme/x y z",1],["openai/5",1],["openai/gpt-5",1]]' \
+  "$(count '.by_agent[] | select(.name == "integration") | [.models[] | [.model, .input]] | sort')"
+
 # No database: nothing from opencode, and no failure.
 rm -rf "$run/.tokens"; check "no opencode data" 0 "$(OPENCODE_DATA_DIR=$tmp/none count .total)"
 exit $fail

@@ -66,6 +66,9 @@ def usage(data, kind):
     # "<providerID>/<modelID>": v1 messages carry both at the top, v2 ones a model object.
     provider = d.get("providerID") or (m.get("providerID") if isinstance(m, dict) else "") or ""
     model = d.get("modelID") or (m.get("id") or m.get("modelID") if isinstance(m, dict) else m) or ""
+    # Either may be a number, or hold a tab or newline that would split the row.
+    text = lambda v: str(v).replace("\t", " ").replace("\r", " ").replace("\n", " ") if v else ""
+    provider, model = text(provider), text(model)
     if provider and model:
         model = provider + "/" + model
     n = lambda v: int(v) if isinstance(v, (int, float)) else 0
@@ -120,7 +123,7 @@ def cmd_rows(db, session, since):
             u = usage(data, messages)
             if u and i not in seen and created >= since:
                 seen.add(i)
-                print("%s\t%s\t%d\t%d\t%d\t%d" % (i, u[4].replace("\t", " "), u[0], u[1], u[2], u[3]))
+                print("%s\t%s\t%d\t%d\t%d\t%d" % (i, u[4], u[0], u[1], u[2], u[3]))
 
 
 def cmd_first(db, directory, ms):

@@ -17,8 +17,8 @@ const r1 = (x) => (Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const num = (v) => Number(v) || 0;
 
-// A run's tokens summed by (kind, model) from by_agent entries (status.json's snake_case or data.js's
-// camelCase counts), each model with its own kind, else its agent's: [{kind, model, input, output,
+// A run's tokens summed by (kind, model) from by_agent entries (status.json's, or data.js's, whose
+// models stay snake_case), each model with its own kind, else its agent's: [{kind, model, input, output,
 // cache_read, cache_write}]. Null when no agent carries models (an older status.json).
 function sumModels(byAgent) {
   const withModels = (Array.isArray(byAgent) ? byAgent : []).filter((a) => Array.isArray(a?.models));
@@ -30,7 +30,7 @@ function sumModels(byAgent) {
       const key = `${kind}\u0000${model}`;
       const x = by.get(key) ?? { kind, model, input: 0, output: 0, cache_read: 0, cache_write: 0 };
       x.input += num(m?.input); x.output += num(m?.output);
-      x.cache_read += num(m?.cache_read ?? m?.cacheRead); x.cache_write += num(m?.cache_write ?? m?.cacheWrite);
+      x.cache_read += num(m?.cache_read); x.cache_write += num(m?.cache_write);
       by.set(key, x);
     }
   }
