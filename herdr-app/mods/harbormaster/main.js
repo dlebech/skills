@@ -166,6 +166,7 @@ export default class Harbormaster extends View {
     this.decisions = cachedRuns().decisions;
     this.errors = [];
     this.showDone = false;
+    this.closedShown = null; // how many closed cards the unfolded list draws (overview.js closedCards); null: one page
     this.contexts = {}; // { [address]: { tokens, model } } for the crew
     this.replying = null; // the id of the queue item being answered inline
     this.busy = {}; // { [run key]: { label: "Deleting…", at, branch, limit? } } while a card's action is under way

@@ -166,11 +166,14 @@ test("openSummaries: a closed run the history has is skipped, a put-away run's s
   // The same rows mergeRuns gives from every summary.
   const all = [run, old, unrecorded, parked].map((r) => summaryOf(r, tOf(r), rOf(r)));
   assert.deepEqual(mergeRuns(first.open, history).map((s) => s.key), mergeRuns(all, history).map((s) => s.key));
-  // A new poll: new run objects, the same files. Put-away runs keep their summary; the live one is worked out again.
+  // A new poll: new run objects, the same files. Every summary is kept.
   const again = openSummaries([{ ...run }, { ...unrecorded }, { ...parked }], history, tOf, rOf, first.memo);
-  assert.equal(again.open[1], first.open[1]);
-  assert.equal(again.open[2], first.open[2]);
-  assert.notEqual(again.open[0], first.open[0]);
+  for (const i of [0, 1, 2]) assert.equal(again.open[i], first.open[i]);
+  // A token count or a Status line written after it was put away: worked out again (status.json's `updated` unchanged).
+  const counted = openSummaries([{ ...parked, tokens: { ...parked.tokens, total: 99 } }], history, tOf, rOf, again.memo).open[0];
+  assert.notEqual(counted, first.open[2]);
+  assert.equal(counted.tokens.total, 99);
+  assert.notEqual(openSummaries([{ ...parked, statusLine: "finished" }], history, tOf, rOf, again.memo).open[0], first.open[2]);
   // Its timing read anew: worked out again.
   timings.set(parked.key, { ...timing });
   assert.notEqual(openSummaries([parked], history, tOf, rOf, again.memo).open[0], first.open[2]);

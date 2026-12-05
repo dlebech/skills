@@ -102,28 +102,41 @@ export function summaryOf(run, timing, res) {
   };
 }
 
+// Whether a closed run is replaced by its history line: one with the same machine and directory, and the
+// same start (or either start unknown). mergeRuns drops such a run; openSummaries does not work it out.
+const whereOf = (machine, dir) => `${machine ?? ""}:${dir}`;
+const sameStart = (a, b) => !a || !b || Date.parse(a) === Date.parse(b);
+const startsByRun = (history) => {
+  const m = new Map();
+  for (const h of history) m.set(whereOf(h.machine, h.run), [...(m.get(whereOf(h.machine, h.run)) ?? []), h.started]);
+  return m;
+};
+const inHistory = (starts, machine, dir, closed, started) => Boolean(closed) && (starts.get(whereOf(machine, dir)) ?? []).some((s) => sameStart(s, started));
+
+// Everything in a run that summaryOf reads, but for its timing and resources: a summary is reused
+// only while each of these is the same.
+const summaryInputs = (r, timing, res) => {
+  const c = recordedCounts(r);
+  return [timing, res?.sampled_ms, r.away?.how, r.away?.at, r.updated, r.started, r.statusLine, r.tokens?.total, c.done, c.planned,
+    r.machine, r.dir, r.folder, r.branch, r.type, r.topic, r.prefix];
+};
+
 // The open runs' summaries for mergeRuns, without the work it would throw away. Drawing all of them
 // on each poll, with a hundred closed runs, ran past the 50 ms a render may take and the Bridge was
-// interrupted (its This week block). So a closed run the history already has (same machine, directory
-// and start, mergeRuns' rule) is skipped, and a put-away run's summary is reused while its timing,
-// resources sample and marker stay the same. `memo` is the last call's; the new one is returned.
+// interrupted (its This week block). So a closed run the history already has (inHistory, mergeRuns'
+// rule) is skipped, and a run's summary is reused while summaryInputs stay the same. `memo` is the
+// last call's; the new one is returned.
 export function openSummaries(runs, history, timingOf, resOf, memo = new Map()) {
-  const starts = new Map();
-  for (const h of history) {
-    const k = `${h.machine ?? ""}:${h.run}`;
-    starts.set(k, [...(starts.get(k) ?? []), h.started]);
-  }
+  const starts = startsByRun(history);
   const open = [], next = new Map();
   for (const r of runs) {
     const timing = timingOf(r), res = resOf(r);
     const started = timing?.start ?? (r.started ? new Date(r.started).toISOString() : null);
-    const covered = r.away?.how === "closed" && r.away.at
-      && (starts.get(`${r.machine ?? ""}:${r.dir}`) ?? []).some((s) => !s || !started || Date.parse(s) === Date.parse(started));
-    if (covered) continue;
-    const refs = [timing, res?.sampled_ms, r.away?.how, r.away?.at, r.updated];
-    const kept = r.away ? memo.get(r.key) : null;
-    const s = kept && kept.refs.every((x, i) => x === refs[i]) ? kept.s : summaryOf(r, timing, res);
-    if (r.away) next.set(r.key, { refs, s });
+    if (inHistory(starts, r.machine, r.dir, r.away?.how === "closed" && r.away.at, started)) continue;
+    const inputs = summaryInputs(r, timing, res);
+    const kept = memo.get(r.key);
+    const s = kept && kept.inputs.length === inputs.length && kept.inputs.every((x, i) => x === inputs[i]) ? kept.s : summaryOf(r, timing, res);
+    next.set(r.key, { inputs, s });
     open.push(s);
   }
   return { open, memo: next };
@@ -134,14 +147,11 @@ export function openSummaries(runs, history, timingOf, resOf, memo = new Map()) 
 // days old, so it fell under "+ N older runs" while open.) A run in both is its history line once
 // it is closed (the line is final); while open (never closed, or resumed since) the live figures.
 export function mergeRuns(open, history) {
-  const where = (x) => `${x.machine ?? ""}:${x.run}`;
-  const byRun = new Map();
-  for (const h of history) byRun.set(where(h), [...(byRun.get(where(h)) ?? []), h]);
-  const sameStart = (h, o) => !h.started || !o.started || Date.parse(h.started) === Date.parse(o.started);
-  const shown = open.filter((o) => !(o.closed && (byRun.get(where(o)) ?? []).some((h) => sameStart(h, o))));
+  const starts = startsByRun(history);
+  const shown = open.filter((o) => !inHistory(starts, o.machine, o.run, o.closed, o.started));
   const live = new Map();
-  for (const o of shown) live.set(where(o), [...(live.get(where(o)) ?? []), o]);
-  const past = history.filter((h) => !(live.get(where(h)) ?? []).some((o) => sameStart(h, o)));
+  for (const o of shown) live.set(whereOf(o.machine, o.run), [...(live.get(whereOf(o.machine, o.run)) ?? []), o.started]);
+  const past = history.filter((h) => !(live.get(whereOf(h.machine, h.run)) ?? []).some((st) => sameStart(h.started, st)));
   const at = (s) => Date.parse(s.started ?? "") || 0;
   const isOpen = (s) => s.source === "open" && s.live;
   return [...shown, ...past].sort((a, b) => isOpen(b) - isOpen(a) || at(b) - at(a));
