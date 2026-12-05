@@ -102,6 +102,33 @@ export function summaryOf(run, timing, res) {
   };
 }
 
+// The open runs' summaries for mergeRuns, without the work it would throw away. Drawing all of them
+// on each poll, with a hundred closed runs, ran past the 50 ms a render may take and the Bridge was
+// interrupted (its This week block). So a closed run the history already has (same machine, directory
+// and start, mergeRuns' rule) is skipped, and a put-away run's summary is reused while its timing,
+// resources sample and marker stay the same. `memo` is the last call's; the new one is returned.
+export function openSummaries(runs, history, timingOf, resOf, memo = new Map()) {
+  const starts = new Map();
+  for (const h of history) {
+    const k = `${h.machine ?? ""}:${h.run}`;
+    starts.set(k, [...(starts.get(k) ?? []), h.started]);
+  }
+  const open = [], next = new Map();
+  for (const r of runs) {
+    const timing = timingOf(r), res = resOf(r);
+    const started = timing?.start ?? (r.started ? new Date(r.started).toISOString() : null);
+    const covered = r.away?.how === "closed" && r.away.at
+      && (starts.get(`${r.machine ?? ""}:${r.dir}`) ?? []).some((s) => !s || !started || Date.parse(s) === Date.parse(started));
+    if (covered) continue;
+    const refs = [timing, res?.sampled_ms, r.away?.how, r.away?.at, r.updated];
+    const kept = r.away ? memo.get(r.key) : null;
+    const s = kept && kept.refs.every((x, i) => x === refs[i]) ? kept.s : summaryOf(r, timing, res);
+    if (r.away) next.set(r.key, { refs, s });
+    open.push(s);
+  }
+  return { open, memo: next };
+}
+
 // Open runs and past runs, one row each: live open runs first, then the rest, each newest
 // first. (Sorting everything by `started` lost a run that was parked and resumed: its start is
 // days old, so it fell under "+ N older runs" while open.) A run in both is its history line once
