@@ -18,11 +18,11 @@ test("proof.md's Result: pending is read like the other result words", () => {
   assert.equal(e.why, "waiting for t4");
 });
 
-test("a claim is pending while its tasks are under way and nothing failed, or when proof.md says so; calm, no actions", () => {
+test("a claim is pending while its tasks are under way and nothing failed, or when proof.md says so; calm, only Outdated", () => {
   const run = { tasks: [{ id: "t1", state: "merged" }, { id: "t2", state: "implementing" }] };
   const rows = claimRows(proof(MD + "## C2 two\nResult: partial — half\n"), run);
   assert.deepEqual(rows.map((k) => k.state), ["unproven", "pending", "pending"]);
-  assert.deepEqual(rows.filter((k) => k.state === "pending").map(claimActions), [[], []]);
+  assert.deepEqual(rows.filter((k) => k.state === "pending").map(claimActions), [["outdate"], ["outdate"]]);
   assert.equal(rows.some((k) => k.state === "pending" && worthALook(k)), false);
   // A failed claim is never pending; nothing is once the run is finished.
   assert.equal(claimRows(proof("## C2 two\nResult: fail — no\n"), run)[1].state, "fail");
@@ -50,5 +50,5 @@ test("only a task under way is gathering proof: planned, implementing, in review
   // A blocked task's partial claim needs a look, with its buttons.
   const k = claimRows(proof("## C2 two\nResult: partial — half\n"), { tasks: [{ id: "t1", state: "merged" }, { id: "t2", state: "blocked" }] })[1];
   assert.equal(k.state, "partial");
-  assert.deepEqual(claimActions(k), ["accept", "ask"]);
+  assert.deepEqual(claimActions(k), ["accept", "ask", "outdate"]);
 });

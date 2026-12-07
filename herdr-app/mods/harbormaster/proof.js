@@ -1,6 +1,6 @@
 // A run's proof files: each task's `Proof:` line and the run's `Proof tier:` from plan.md,
 // proof.md (claim sections, read by claims.js, and an old run's task sections), and the user's
-// say on a claim: proof-accepted.json and the "prove …" inbox line. No herdr imports, so it can
+// say on a claim: proof-accepted.json, proof-outdated.json and the "prove …" inbox line. No herdr imports, so it can
 // be run under plain node. The format is in skills/herdr-app-orchestrator/references/run-files.md.
 
 // The tier texts live in levels.js, with the other header tags' texts; re-exported here.
@@ -27,9 +27,16 @@ export function runTier(plan, tasks) {
 }
 
 // `Files:` (an old run's task sections) and `Shot:` / `Clip:` are comma-separated paths; a note in
-// parentheses after a path (it may hold commas) is dropped.
+// parentheses after a path (it may hold commas) is not part of it. parseMedia keeps the note.
 const MEDIA_FILE = /^[^\s,()]+\.\w{1,6}$/;
-export function parseFiles(val) {
+export const parseFiles = (val) => parseMedia(val).map((m) => m.path);
+
+// A `Shot:` / `Clip:` value → [{path, caption}]: one path and its caption after a dash
+// ("c1.png — the run pane, two claims"), or the old comma-separated list, where a note in
+// parentheses after a path is its caption ("a.png, b.png (after the drop)").
+export function parseMedia(val) {
+  const one = /^(\S+)\s+[—–-]\s+(.*)$/.exec(val.trim());
+  if (one && MEDIA_FILE.test(one[1])) return [{ path: one[1], caption: one[2].trim() }];
   const out = [];
   let depth = 0, cur = "";
   for (const c of val) {
@@ -39,17 +46,34 @@ export function parseFiles(val) {
   }
   out.push(cur);
   // Only the path-looking first word of each entry counts: "a.png (the run pane)" is "a.png".
-  return out.map((e) => e.replace(/\([^)]*\)?/g, " ").trim().split(/\s+/)[0]).filter((f) => f && MEDIA_FILE.test(f));
+  return out.map((e) => ({ path: e.replace(/\([^)]*\)?/g, " ").trim().split(/\s+/)[0], caption: [...e.matchAll(/\(([^)]*)\)?/g)].map((x) => x[1].trim()).filter(Boolean).join("; ") }))
+    .filter((m) => m.path && MEDIA_FILE.test(m.path));
 }
 
 // proof.md → { tier, checks ({state: "green" | "red" | another word, text} or null), claims, tasks, cut }.
 // A claim's section is "## C<n> <claim>" (claims.js): `Result: pass | fail | partial | pending — one
 // line` (pending: still being gathered, as when a later task takes its screenshots; parseResult
 // also takes "proven", "passed", "ok" and "failed"; any other word is kept as `unreadable`), and evidence
-// lines `Shot: <path>`, `Test: <name> — pass`, `Clip: <path>`. An old run's "## <task id> <name>"
+// lines, one each: `Shot: <path> — <caption>`, `Clip: <path> — <caption>`, `Test: <name> — pass`,
+// `Doc: <path or diff ref> — <caption>`. A claim entry (emptyClaim) keeps shots and clips as paths,
+// their captions by path, docs as [{ref, caption}], and what sectionProblem needs to say why a
+// section can't be judged: `notes` (lines of other text) and `heading` (a result word that ends the
+// heading, "## C7 Drag — proven", which is not a Result: line). An old run's "## <task id> <name>"
 // sections go to `tasks` ({tier, checked, result, why, files}); nothing shows them any more.
 export const isClaimId = (id) => /^C\d+$/.test(String(id ?? ""));
-export const emptyClaim = () => ({ result: null, why: "", unreadable: null, shots: [], tests: [], clips: [] });
+export const emptyClaim = () => ({ result: null, why: "", unreadable: null, shots: [], tests: [], clips: [], captions: {}, docs: [], notes: 0, heading: null });
+
+// Why a claim's section can't be judged, or null when it can (it has a Result: line) or holds
+// nothing: "2 shots, no Result: line", "2 shots, no Result: line (result only in the heading)",
+// "Result: proved-ish — first word not pass/fail/partial/pending".
+export function sectionProblem(e) {
+  if (!e || e.result) return null;
+  if (e.unreadable) return `Result: ${e.unreadable.split(/\s+/)[0]} — first word not pass/fail/partial/pending`;
+  const n = (x, one) => (x ? `${x} ${one}${x === 1 ? "" : "s"}` : null);
+  const have = [n(e.shots.length, "shot"), n(e.clips.length, "clip"), n(e.tests.length, "test"), n(e.docs.length, "doc")].filter(Boolean);
+  if (!have.length && !e.notes && !e.heading) return null;
+  return `${have.length ? have.join(", ") : e.notes ? "text" : "nothing"}, no Result: line${e.heading ? " (result only in the heading)" : ""}`;
+}
 
 // A `Result:` value → {result: "pass" | "fail" | "partial" | "pending", why}, null when its first
 // word is none of them. Agents write the words Harbormaster shows, so "proven", "passed" and "ok"
@@ -71,14 +95,21 @@ export function parseProofMd(text) {
       cur = claim = null;
       // "## C1: Drag" and "## C1. Drag" are C1, as plan.md's claim lines are read.
       const id = h[1].replace(/[.:)]+$/, "");
-      if (isClaimId(id)) claim = out.claims[id] = emptyClaim();
+      if (isClaimId(id)) {
+        claim = out.claims[id] = emptyClaim();
+        const word = /\s[—–-]\s*(\w+)\W*$/.exec(line)?.[1];
+        if (word && parseResult(word)) claim.heading = word;
+      }
       else cur = out.tasks[h[1]] = { tier: null, checked: "", result: null, why: "", files: [] };
       continue;
     }
     // `Test:` only: "Tests: 4 passed" is a note, not a test named "4 passed".
-    const kv = /^[-*\s]*(Tier|Checks|Reviewed|Checked|Result|Files|Shots?|Test|Clips?):\s*(.*)$/i.exec(line);
-    if (!kv) continue;
-    const key = kv[1].toLowerCase().replace(/^(shot|clip)s$/, "$1"), val = kv[2].trim();
+    const kv = /^[-*\s]*(Tier|Checks|Reviewed|Checked|Result|Files|Shots?|Test|Clips?|Docs?):\s*(.*)$/i.exec(line);
+    if (!kv) {
+      if (claim && line.trim()) claim.notes++;
+      continue;
+    }
+    const key = kv[1].toLowerCase().replace(/^(shot|clip|doc)s$/, "$1"), val = kv[2].trim();
     if (claim) { claimLine(claim, key, val); continue; }
     if (!cur) {
       if (key === "tier") out.tier = proofOf(val)?.tier ?? null;
@@ -109,17 +140,26 @@ export function parseReviewed(val) {
   return { sha: m[1].toLowerCase(), what: what.trim(), result: rest.join(" — ").trim() };
 }
 
-// One line of a claim's section into `e` (emptyClaim()). `Shot:` and `Clip:` take one path or
-// several, comma-separated; `Test: <name> — pass|fail[ <anything>]` is one test, its status the
-// first word after the last " — " ("— fail: assertion at line 3" fails), else it passed.
+// One line of a claim's section into `e` (emptyClaim()). `Shot:` and `Clip:` take one path and its
+// caption, or several paths, comma-separated (parseMedia); `Doc: <ref> — <caption>` (or " - ") one reference,
+// which need not be a file in shared/proof (a repo path, a git diff range); `Test: <name> —
+// pass|fail[ <anything>]` is one test, its status the first word after the last " — " ("— fail:
+// assertion at line 3" fails), else it passed.
 function claimLine(e, key, val) {
   if (key === "result") {
     const r = parseResult(val);
     if (r) { e.result = r.result; e.why = r.why; e.unreadable = null; }
     else if (val) e.unreadable = val;
-  } else if (key === "shot") e.shots.push(...parseFiles(val));
-  else if (key === "clip") e.clips.push(...parseFiles(val));
-  else if (key === "test") {
+  } else if (key === "shot" || key === "clip") {
+    for (const m of parseMedia(val)) {
+      (key === "shot" ? e.shots : e.clips).push(m.path);
+      if (m.caption) e.captions[m.path] = m.caption;
+    }
+  } else if (key === "doc") {
+    const d = /^(.*?)\s+[—–-]\s+(.*)$/.exec(val);
+    const ref = (d ? d[1] : val).replace(/^`(.*)`$/, "$1").trim();
+    if (ref) e.docs.push({ ref, caption: d ? d[2].trim() : "" });
+  } else if (key === "test") {
     const t = /^(.*)\s[—–-]\s*(pass(?:ed)?|ok|✓|fail(?:ed|s)?|✗)(?=$|[\s:(,;.—–-])/i.exec(val);
     const name = (t ? t[1] : val).trim();
     if (name) e.tests.push({ name, ok: !t || !/^(fail|✗)/i.test(t[2]) });
@@ -131,6 +171,15 @@ function claimLine(e, key, val) {
 const GATHERING = new Set(["planned", "implement", "review", "fix"]);
 export const gatheringStage = (stage) => GATHERING.has(stage);
 
+// proof-outdated.json → { <claim id>: {at, why} }: the claims the user marked Outdated (no longer
+// to be proved). Entries that are not objects are left out; a missing or broken file is {}.
+export function parseOutdated(text) {
+  let v;
+  try { v = acceptedFile(text); } catch { return {}; }
+  return Object.fromEntries(Object.entries(v).filter(([, e]) => e && typeof e === "object" && !Array.isArray(e))
+    .map(([id, e]) => [id, { at: typeof e.at === "string" ? e.at : null, why: typeof e.why === "string" ? e.why : "" }]));
+}
+
 // proof-accepted.json → { <claim id>: {at, result} }, the entries that hold one; anything else
 // (missing, broken) is {}. For showing: a broken file accepts nothing.
 export function parseAccepted(text) {
@@ -139,7 +188,7 @@ export function parseAccepted(text) {
   return Object.fromEntries(Object.entries(v).filter(([, e]) => e && typeof e.result === "string"));
 }
 
-// proof-accepted.json as written, for changing it: {} when empty or missing; throws when it
+// proof-accepted.json (or proof-outdated.json) as written, for changing it: {} when empty or missing; throws when it
 // holds something that is not a JSON object, so a hand-edited file is never overwritten.
 export function acceptedFile(text) {
   if (!(text ?? "").trim()) return {};
@@ -148,7 +197,8 @@ export function acceptedFile(text) {
   return v;
 }
 
-// The file after accepting (entry) or unaccepting (null) one claim, as the text to write. Other
+// The file after accepting (entry) or unaccepting (null) one claim, as the text to write (also
+// proof-outdated.json's, after Outdated or its undo). Other
 // entries, and other fields of this one, are kept as they are.
 export function withAcceptance(file, id, entry) {
   const out = { ...file };

@@ -117,12 +117,13 @@ export function commentsRequestAll(prs, mode) {
 }
 
 
-// The Ask to prove message for a claim: "prove C2 to T2: <result line>", then what to do. Its
+// The Ask to prove message for a claim: "prove C2 to T2: <result line>", then what to do (the
+// evidence its kind and bar ask for, claims.js claimNeeds). Its
 // first line is the one proof.js pendingProofs() reads back.
 export function claimProveRequest(k) {
   const t = k.tier !== null && k.tier !== undefined ? ` to T${k.tier}` : "";
   return `prove ${k.id}${t}: ${claimResultLine(k)}\n`
-    + `Asked from Harbormaster: prove claim ${k.id} ("${k.name}")${t}, with ${k.tier !== null && k.tier !== undefined ? BAR_NEEDS[k.tier] : "evidence"} that shows it, and update its ## ${k.id} section in proof.md.`;
+    + `Asked from Harbormaster: prove claim ${k.id} ("${k.name}")${t}, with ${k.needs ?? (k.tier !== null && k.tier !== undefined ? BAR_NEEDS[k.tier] : "evidence")} that shows it, and update its ## ${k.id} section in proof.md.`;
 }
 
 // The whole message: the request, then one line on what it implies. `finished` says the run is

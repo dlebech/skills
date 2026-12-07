@@ -2,7 +2,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
-import { acceptProof, unacceptProof, overBudget, taskTone, oneWay, PR_TONE, markOpened } from "./data.js";
+import { acceptProof, unacceptProof, outdateClaim, unoutdateClaim, overBudget, taskTone, oneWay, PR_TONE, markOpened } from "./data.js";
 import { facts, agentStatus, programOf, paneBeside, togglePin, focusAgent, openUrl, closeOwnPane } from "./live.js";
 import { OCTOPUS, programIcon, plural, ago, shortRef, runName, withTip, typeTag, TYPE } from "./ui.js";
 import { tokenText, tokenDetail, startedTip, runAgeText } from "./context.js";
@@ -515,7 +515,10 @@ const PROOF_ACTION = {
   accept: { label: "Accept", tip: "Accept this claim as it is: it stops needing a look, until its result changes" },
   unaccept: { label: "Unaccept", tip: "Take the acceptance back: it needs a look again" },
   ask: { label: "Ask to prove", tip: "Ask the orchestrator to prove this claim to its bar (a message in its inbox)" },
+  outdate: { label: "Outdated", tip: "This claim no longer applies: it leaves the counts and the verdict, and is not proved" },
+  unoutdate: { label: "Not outdated", tip: "Take Outdated back: the claim counts again" },
 };
+const PROOF_WRITE = { accept: acceptProof, unaccept: unacceptProof, outdate: outdateClaim, unoutdate: unoutdateClaim };
 
 // `button` draws it (actionButton's arguments): the sidebar's box passes a quieter one.
 export function proofAction(view, t, r, k, a, button = actionButton) {
@@ -530,8 +533,7 @@ export function proofAction(view, t, r, k, a, button = actionButton) {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        if (a === "accept") await acceptProof(r, k);
-        else await unacceptProof(r, k);
+        await PROOF_WRITE[a](r, k);
       } catch (e) {
         said.delete(key);
         view.actionError = `${r.branch}: ${e?.message ?? e}`;
