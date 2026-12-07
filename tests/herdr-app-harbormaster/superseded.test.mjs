@@ -135,7 +135,7 @@ test("the sidebar's row for the shared terminal is the run it serves", async () 
   // Before, the row was the first run in directory order that named t1, whichever that was.
   assert.match(text(find(d, "crew-t1")), /Ask via dialog/);
   assert.doesNotMatch(text(d), /Session insights/);
-  assert.match(text(find(d, "crew-group-working")), /Working · 1/);
+  assert.match(text(find(d, "crew-group-working")), /WORKING1/);
 });
 
 test("a closed marker on the superseded run never closes the tab of the run working in it", async () => {

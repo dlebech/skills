@@ -7,13 +7,13 @@ import { facts, agentStatus, programOf, paneBeside, togglePin, focusAgent, openU
 import { OCTOPUS, programIcon, plural, ago, shortRef, runName, withTip, typeTag, TYPE } from "./ui.js";
 import { tokenText, tokenDetail, startedTip, runAgeText } from "./context.js";
 import { liveUsage } from "./resources.js";
-import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, worthALook, hasClaims, outdatedLine, outdatedReason, captionLines, claimWhere, whyNot } from "./claims.js";
+import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, claimsHead, hasClaims, outdatedLine, outdatedReason, captionLines, claimWhere, whyNot } from "./claims.js";
 import { thumbs } from "./viewer.js";
 import { openGallery, mediaItems } from "./gallery.js";
 import { levelChoices, autonomyTip, tierTip } from "./levels.js";
 import { stepText, quietText, flowState, ciState } from "./attention.js";
 import { mergePath } from "./mergepath.js";
-import { paneSections, agentsSummary, auditDecisions } from "./paneorder.js";
+import { paneSections, agentsSummary } from "./paneorder.js";
 import { newDecisions, newSinceText } from "./tell.js";
 import { reviewText, prStateText, prFacts } from "./prfacts.js";
 import { decisionsSeen, markDecisionsSeen } from "./telling.js";
@@ -261,8 +261,8 @@ function prDetail(t, pr, i, related = false, away = false) {
         .child(div().child(`${pr.repo ?? shortRef(pr.url)}${pr.number ? ` #${pr.number}` : ""}`))
         .when(Boolean(checkText), (el) => el.child(div().text_color(checkColor).child(checkText)))
         .when(Boolean(review), (el) => el.child(div().text_color(review[1] === "done" ? PASS(t) : t[review[1]]).child(review[0]))))
-      // Merge danger lives here only, in full: red for a one-way door.
-      .when(Boolean(pr.danger), (el) => el.child(div().id(`danger-${pr.url}`).text_size(TYPE.meta).text_color(oneWay(pr.danger) ? t.blocked : t.muted)
+      // Merge danger lives here only, in full, and only for a one-way door: a two-way door is the usual case.
+      .when(Boolean(pr.danger) && oneWay(pr.danger), (el) => el.child(div().id(`danger-${pr.url}`).text_size(TYPE.meta).text_color(t.blocked)
         .child(`Merge danger: ${pr.danger}`))))
     .when(Boolean(state), (el) => el.child(pill(t, state, tone)));
 }
@@ -358,15 +358,16 @@ function decisionsSection(view, t, r) {
   const you = r.decided.filter((d) => d.by === "user").length, orch = r.decided.length - you;
   const counts = [orch > 0 && `${orch} by the orchestrator`, you > 0 && `${you} from you`].filter(Boolean).join(", ");
   const title = (d) => `${d.by === "user" ? "You · " : ""}${d.topic ? `${d.topic}: ${d.decision}` : d.decision}`;
-  // A narrow age column starting at edge B ("12h" plus 10 px); the new-since-last-look dot hangs in the gap before it.
-  const when = (d, isNew) => div().relative().flex_none().w(36).pr(10).text_color(t.dim).child(d.at ? ago(d.at).replace(" ago", "") : "—")
-    .when(isNew, (el) => el.child(div().absolute().left(-9).top(5).w(6).h(6).rounded(3).bg(t.accent).tooltip("New since you last looked")));
+  // A narrow age column where a claim row's ID sits (8 px in, 22 wide, then 8), so the titles start
+  // where the claims' words do; the new-since-last-look dot hangs in the gap before it.
+  const when = (d, isNew) => div().relative().flex_none().w(30).pr(8).pt(1).text_size(TYPE.meta).text_color(t.dim).child(d.at ? ago(d.at).replace(" ago", "") : "—")
+    .when(isNew, (el) => el.child(div().absolute().left(-7).top(5).w(6).h(6).rounded(3).bg(t.accent).tooltip("New since you last looked")));
   // One line each, cut to fit; a click shows its whole title and its reason under it.
   // Every row clicks, since any title can be cut, reason or not. Keyed on the line itself, not
   // its place: a new decision moves every row down one.
   const line = (d, i) => {
     const id = `${r.key}-${d.raw}`, more = view.decRows?.has(id);
-    return h_flex().id(`decl-${r.key}-${i}`).items_start().rounded(4).text_size(TYPE.body)
+    return h_flex().id(`decl-${r.key}-${i}`).items_start().pl(8).rounded(4).text_size(TYPE.body)
       .cursor_pointer().hover((st) => st.bg(t.hover)).tooltip(more ? "Show one line" : d.why ? "Show all of it and the reason" : "Show all of it")
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -392,8 +393,7 @@ function decisionsSection(view, t, r) {
     })
     .child(titleLine(t, "Decisions", [{ text: String(r.decided.length) }, since && { text: since, color: t.accent, bold: true }, counts && { text: counts }]).flex_1())
     .child(chevron(t, open));
-  // A finished run shows the newest decisions the orchestrator made itself above the fold: the ones to audit.
-  return stack(head, open ? r.decided.map(line) : isFinished(r) ? auditDecisions(r.decided).map((d) => line(d, r.decided.indexOf(d))) : []);
+  return stack(head, open ? r.decided.map(line) : []);
 }
 
 // "Tokens": what the run has used, across its orchestrator and every agent it ran. One line:
@@ -518,15 +518,15 @@ function claimsSection(view, t, r, stages) {
         .when(actions.length > 0, (e) => e.child(h_flex().gap(6).pl(30).pt(2).items_center().children(actions.map((a) => proofAction(view, t, r, k, a))))));
   };
   const live = s.rows.filter((k) => k.state !== "outdated");
-  const shown = open ? live : live.filter(worthALook);
   // "View all": every claim with its shots at a readable size, in an overlay (gallery.js).
   const viewAll = div().id(`pf-gallery-${r.key}`).flex_none().ml(4).px(6).rounded(4).bg(t.raised).text_color(t.muted).cursor_pointer()
     .hover((st) => st.text_color(t.foreground)).tooltip("Every claim with its shots, docs and tests")
     .on_click((_e, cx) => { cx.stop_propagation(); openGallery(r, s.rows, s.parts, finished, runName(r.branch, r.topic).title); }).child("View all");
-  return stack(foldLine(view, t, key, `${s.tip ? `${s.tip}\n` : ""}${open ? "Show only the claims worth a look" : `Show every claim (${live.length})`}`, [...s.parts, { el: viewAll }],
+  // Folded, the header line is all of it: how many are proven and how many commits no review saw.
+  return stack(foldLine(view, t, key, `${s.tip ? `${s.tip}\n` : ""}${open ? "Fold the claims" : `Show every claim (${live.length})`}`, [...claimsHead(s.parts, rev), { el: viewAll }],
     // Unfolding the Claims section is reading it.
     () => markProofRead(r), "Claims"),
-  [...shown.map((k) => row(k)), ...(open ? outdatedRows(view, t, r, s.rows, (k) => row(k, true)) : []), checksRow, reviewRow, open && md ? h_flex().pt(2).child(pathLink(t, r, `pf-md-${r.key}`, "proof.md", "proof.md")) : null]);
+  open ? [...live.map((k) => row(k)), ...outdatedRows(view, t, r, s.rows, (k) => row(k, true)), checksRow, reviewRow, md ? h_flex().pt(2).child(pathLink(t, r, `pf-md-${r.key}`, "proof.md", "proof.md")) : null] : []);
 }
 
 // A Doc: line as a small chip after the thumbnails: the reference and its caption on hover. A

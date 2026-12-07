@@ -64,7 +64,7 @@
 #   claims-run    running, t1 merged, t2 implementing; plan.md's ## Claims (4, tier T2, C4 bar T3) and
 #                 proof.md's C1 proven (2 shots, 2 tests), C2 a pass without a shot, C4 failed, C3 still
 #                 being proved                                           -> Claims "1 of 4 proven · not yet: …" (#47)
-#   claims-merge  finished, folder "acme" (peer), fake-two/api#65 approved and green; 5 claims: C1 and C4
+#   claims-merge  finished, folder "acme" (peer), fake-two/api#65 approved and green (a two-way door); 5 claims: C1 and C4
 #                 proven with a shot, C2 a pass without its shot, C3 partial, C5 unproven -> approved — merge,
 #                 the box's merge ask: C2, C3, C5 worth a look, +2 more, the checks line (t10)
 #   reviewed-current  as claims-merge, its Reviewed line at the branch's HEAD (claims-merge itself: two commits since, amber)

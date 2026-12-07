@@ -406,6 +406,12 @@ export function claimsVerdict(rows, { tier = null, md = null, reviewed = null } 
   return { parts, text: parts.map((p) => p.text).join(" · "), tone: red ? "blocked" : claimsClean(c, md?.checks) ? "done" : "dim", tip };
 }
 
+// The run pane's Claims header, folded or not: the verdict's first part ("3 of 4 proven", in its
+// colour) and, when commits came after the last review (reviewedLine's `since`), how many, as a
+// plain fact: neither red nor amber. `parts` are the verdict's parts, painted or not.
+export const claimsHead = (parts, reviewed) => [parts[0],
+  reviewed?.since > 0 && { text: `${reviewed.since} ${reviewed.since === 1 ? "commit" : "commits"} not reviewed` }].filter(Boolean);
+
 // What stands between the claims and a merge, in words, or null when they are clean:
 // "3 of 4 proven, not yet: Drag to reorder", "checks red".
 export function claimsGaps(rows, md = null) {
