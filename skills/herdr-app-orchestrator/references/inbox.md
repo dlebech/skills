@@ -36,9 +36,9 @@ Harbormaster's Re-review first, asked before the user requests a peer's review b
 
 Harbormaster's level tags. Apply it with `set-status.sh --autonomy L<n>`, or the plan's `Proof tier: T<n> (set by user)` line, log it in `decisions.md`, and act on it. A higher tier on a finished run means proving its done tasks to it, which sets the run back to running.
 
-## prove <task> to T<n>: …
+## prove C<n> to T<n>: …
 
-Harbormaster's Ask to prove (`prove <task>: …` when no tier is named). Finish that task's proof (with the `proving` skill if available, passing it `run=<run-directory>`) and update its section in `proof.md`.
+Harbormaster's Ask to prove (`prove C<n>: …` when no tier is named; an old run's `prove <task> …`). Prove that claim with the evidence its kind asks for (with the `proving` skill if available, passing it `run=<run-directory>`) and update its `## C<n>` section in `proof.md` ([run-files.md](run-files.md#accepting-a-claim-marking-it-outdated-or-asking-for-it)). If the claim is outdated, or no longer fits the run, say so in `decisions.md` and rewrite or retire it in `plan.md` instead.
 
 ## what is blocking? …
 

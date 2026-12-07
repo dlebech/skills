@@ -36,6 +36,24 @@ _Avoid_: ping, notify
 Harbormaster's one view of everything: what waits on you, your open runs, parked runs, this week's figures and the captain. It works with no captain running.
 _Avoid_: overview, runs overview, dashboard, captain view
 
+### Proof
+
+**Claim**:
+Something the user should check before merging, in the spec's words, with its result and evidence. The orchestrator owns the list and may add, split, merge, rewrite or retire claims at any time.
+_Avoid_: requirement, task proof
+
+**Claim kind**:
+What sort of evidence a claim needs: ui (screenshots or clips, by tier), logic (named tests), docs (a Doc: line), flow (a clip).
+_Avoid_: claim type
+
+**Outdated claim**:
+A claim a revision or the user made obsolete, retired by the orchestrator in plan.md or by the user in Harbormaster. It is no longer proved and leaves the counts and the verdict.
+_Avoid_: dropped, removed, obsolete
+
+**Caption**:
+The words after an evidence line's path (`Shot: <path> — <caption>`): what the user sees in it, shown above the picture.
+_Avoid_: note, label
+
 ### Agents
 
 **Agent kind**:

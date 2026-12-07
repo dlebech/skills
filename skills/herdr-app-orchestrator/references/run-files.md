@@ -26,6 +26,7 @@ and it keeps nothing the files do not.
 | `shared/` | orchestrator, agents | orchestrator, agents | Briefs, findings, reports. Not committed. `shared/proof/` holds captured proof. |
 | `proof.md` | orchestrator, `proving` skill | Harbormaster, you | Each claim's result and evidence (below). Not committed. |
 | `proof-accepted.json` | Harbormaster | Harbormaster, orchestrator | Claims you accepted as they are (below). Nobody else writes it. |
+| `proof-outdated.json` | Harbormaster | Harbormaster, orchestrator | Claims you marked outdated (below). Nobody else writes it. |
 | `waiting-on.json` | Harbormaster | Harbormaster | Your **Waiting on someone…** mark: `{text, at, label, sig}`, who the run waits on in your words, when (ISO time), and the step and a signature of its PRs then. Kept with the run so Harbormaster on every machine shows the same mark; deleted when you clear it or the step changes. The orchestrator ignores it. |
 | `parked`, `closed` | captain, Harbormaster, orchestrator | everyone | You put the run away. One line, `<UTC time>\t<plan status then>`; `init-run.sh` deletes them when an orchestrator resumes the run. |
 
@@ -73,30 +74,54 @@ be answered from its summary alone:
 ## plan.md: claims, proof lines and tier
 
 Proof is a review aid: it lets the user see that the change works without running it, and its
-verdict answers "can I merge?". It is told as **claims**: what the user can now do, in the spec's
-words, one per acceptance criterion (or a few per criterion when it holds several things to see).
-Harbormaster shows them in the run pane's Claims section.
+verdict answers "can I merge?". It is told as **claims**: what the user can now check, in the
+spec's words. Harbormaster shows them in the run pane's Claims section.
 
 - `## Claims` in plan.md, written at plan time with the tasks, one claim per line:
 
   ```markdown
   ## Claims
-  - C1 Drag a card to reorder the list — AC 3 — tasks t1, t3 — bar T3
-  - C2 The new order is saved across restarts — AC 4 — tasks t2
+  - C1 Drag a card to reorder the list — AC 3 — tasks t1, t3 — kind ui — bar T3
+  - C2 The new order is saved across restarts — kind logic — tasks t2
+  - C3 The docs describe reordering — kind docs — tasks t4
+  - C4 Reorder from the keyboard — tasks t3 — outdated: replaced by C5 in revision 2
   ```
 
-  `C<n>` and the claim's words come first; `AC <n>`, `tasks <ids>` and `bar T<n>` follow, each
-  after ` — `, in any order (any other part is part of the claim's words). The words say what the
-  user can do, never which task did it; tasks are only where it comes from. A claim's bar is the
-  run's tier, or its own `bar` when that asks for more; a `bar` below the run's tier is ignored. Every claim
-  starts "not proven yet" and fills in as its tasks merge (proof.md, below).
+  `C<n>` and the claim's words come first; `AC <n>` (optional), `tasks <ids>`, `kind <kind>`,
+  `bar T<n>` and `outdated: <why>` follow, each after ` — `, in any order (any other part is part
+  of the claim's words). The words say what the user can check, never which task did it; tasks are
+  only where it comes from. Every claim starts "not proven yet" and fills in as its tasks merge
+  (proof.md, below).
+- The orchestrator owns this list. A claim is something the user should check, not a task, and not
+  necessarily one per acceptance criterion (one criterion may hold several, several may share one).
+  It adds, splits, merges, rewrites and retires claims whenever that makes them truer (a revision, a
+  follow-up from the user, a claim that turned out to be two things), and logs each change as one
+  `decisions.md` line: `- [decided] <UTC> claims: <change> — <why>`.
+- `kind` picks the evidence a claim needs; the run's tier sets its strength where that applies:
+
+  | Kind | T0 | T1 | T2 | T3 |
+  | --- | --- | --- | --- | --- |
+  | `ui` | green suite | named tests | a screenshot (or a clip) | a clip |
+  | `logic` | green suite | named tests | named tests | named tests |
+  | `docs` | a `Doc:` line | a `Doc:` line | a `Doc:` line | a `Doc:` line |
+  | `flow` | a clip | a clip | a clip | a clip |
+
+  Pick the kind so the evidence fits: a docs change is `kind docs`, never a screenshot of a doc; a
+  logic claim never needs a screenshot. Without a kind, a claim's bar is the run's tier, or its own
+  `bar` when that asks for more (a `bar` below the run's tier is ignored), and the tier rules below
+  apply. `bar` still raises a `ui` claim's tier; when a kind and a `bar` disagree, the kind wins (a
+  `kind docs` claim with `bar T2` still needs only a `Doc:` line).
+- `outdated: <why>` (or just `outdated`) retires a claim that a revision or a decision of the user's
+  made obsolete. Keep its line and its proof.md section, stop proving it, and usually add the claim
+  that replaces it. The user can also mark one outdated in Harbormaster ([below](#accepting-a-claim-marking-it-outdated-or-asking-for-it)).
+  Outdated claims fold into a dim "n outdated" line and leave the counts and the verdict.
 - Below `Status:` and `Prefix:`, `Proof tier: T<n>` is the run's tier, the orchestrator's
   proposal, and every claim's bar unless it names its own. When the user overrides it the line
   reads `Proof tier: T<n> (set by user)`. Without the line, the run's tier is the highest of its tasks'.
 - Every task still has a proof line, for planning and review: `- Proof: T1 — <the evidence>`
   under a heading task, a `proof` column in a task table, or `Proof: T1 — …` inside a list item
   under `## Tasks`. The tier is `T0` to `T3`; the text after the dash is the evidence.
-- Tiers, as a claim's bar: `T0` CI or the local test suite is green (the default, so not by itself
+- Tiers, as the bar of a `ui` claim or one without a kind: `T0` CI or the local test suite is green (the default, so not by itself
   a sign that a task needs no review); `T1` T0 plus test output for the changed behaviour; `T2` T1
   plus a screenshot (or a clip); `T3` T2 plus a guided demo where one can be recorded (a clip).
   The proving skill's tier table has the canonical wording, which Harbormaster shows on hover as a
@@ -121,18 +146,37 @@ Reviewed: 9ab12cd final review (fix check) — 4 of 4 fixed
 
 ## C1 Drag a card to reorder the list
 Result: pass | fail | partial | pending — <one line>
-Shot: shared/proof/t1-drag.png
+Shot: shared/proof/t1-drag.png — the list with the dragged card in its new place
 Test: reorder moves the card — pass
-Clip: shared/proof/t3-reorder.mp4
+Clip: shared/proof/t3-reorder.mp4 — dragging a card and restarting the app
 Ran: <short sha> <command> — <result>
+
+## C3 The docs describe reordering
+Result: pass — the guide covers drag and keyboard
+Doc: docs/lists.md#reorder — the drag and keyboard steps
 ```
 
 One `## C<n>` section per claim of plan.md, updated (never repeated) as each task that serves it
-merges. Evidence lines are repeatable: `Shot: <path>` a screenshot (comma-separated paths are fine),
-`Test: <name> — pass|fail` one test by name (its status is the first word after the last ` — `,
-so `— fail: assertion at line 3` fails; `Tests:` is a note, not a test), `Clip: <path>` a recording, for flows. The evidence
+merges. Its first line under the heading is `Result: pass|fail|partial|pending — <one line>`; then
+evidence lines, one piece of evidence each, repeatable, each with a caption after ` — `: what the
+user sees in it. Harbormaster shows the caption above the picture in its viewer and gallery.
+
+- `Shot: <path> — <caption>` a screenshot;
+- `Clip: <path> — <caption>` a recording, for flows;
+- `Doc: <path, path#anchor or diff range> — <what it covers>` a doc the claim is about; it is
+  usually a repository path, so it need not be in `shared/proof/`;
+- `Test: <name> — pass|fail` one test by name (its status is the first word after the last ` — `,
+  so `— fail: assertion at line 3` fails; `Tests:` is a note, not a test).
+
+Comma-separated paths on one `Shot:` or `Clip:` line still parse, but have no captions. The evidence
 must show the claim itself ("the order is still there after a restart"), not just that something
-ran. `Checks: green — …` or `Checks: red — …` in the header is the whole branch (suite, lint, build,
+ran.
+
+Keep this format strictly. Never put the result in the heading (`## C7 Reorder — proven`), and
+never write freehand bullets (`- Shots: a.png, b.png`) instead of evidence lines: Harbormaster
+cannot judge such a section and shows "can't read result — 2 shots, no Result: line".
+
+`Checks: green — …` or `Checks: red — …` in the header is the whole branch (suite, lint, build,
 CI): one line under the claims, `Checks ✓ 1497 tests, build, lint, CI`, red on failure, dim for
 any other word (`Checks: pending — CI`, still running). `Reviewed: <short sha> <which review> — <result>`
 (`Reviewed: 3def855 task t9b — 3 must-fix fixed`) is repeatable and says what was reviewed at which
@@ -149,29 +193,38 @@ reviewers and the orchestrator reuse it instead of rerunning it on the same sha;
 
 How Harbormaster reads a claim:
 
-- **proven**: `Result: pass` with evidence at its bar: a `Shot:` or `Clip:` that exists in
-  `shared/proof/` for T2, a `Clip:` (mp4, webm, mov, m4v) for T3. A pass below its bar reads
-  "needs a screenshot" / "needs a clip".
+- **proven**: `Result: pass` with the evidence its kind and bar ask for (the table above): a
+  `Shot:` or `Clip:` that exists in `shared/proof/` for T2, a `Clip:` (mp4, webm, mov, m4v) for T3,
+  a `Test:` line for a logic claim at T1 and up, a `Doc:` line for a docs claim, a `Clip:` for a
+  flow claim at any tier. A pass below that
+  reads what is missing: "needs a screenshot", "needs a clip", "needs tests", "needs a doc reference".
 - **not proven yet**: no result, or `pending — <why>` (`pending — waiting for t4`), while one of its
   tasks is still under way (planned, implementing, in review, fixing) and nothing failed. It shows
   calm, with nothing to do. Once its tasks are done, or the run is finished, it wants a look.
 - **fail**, **partial**: as written; a fail is red and never merged past.
 - **can't read result**: a `Result:` line whose first word is none of `pass`, `fail`, `partial`,
-  `pending` (`proven`, `passed` and `ok` also read as pass, `failed` as fail). It wants a look and
-  shows the line, so write one of those words first: `Result: pass — proven at T2`.
+  `pending` (`proven`, `passed` and `ok` also read as pass, `failed` as fail), or a section with
+  evidence or text but no `Result:` line, or the result only in the heading. It wants a look and
+  says what is wrong ("2 shots, no Result: line"), so write one of those words first:
+  `Result: pass — proven at T2`.
+- **outdated**: retired in plan.md or by the user; folded away, out of the counts and the verdict.
 
 The verdict counts claims and names the first that is not proven: `3 of 4 proven · not yet: Drag to
 reorder`, with the tier and the checks in its hover. The merge ask (the Needs-you box) shows the
 claims worth a look first (failed, partial, below their bar, unproven), then proven ones with a
-thumbnail, at most three and "+n more". Harbormaster reads the first 64 kB of proof.md.
+thumbnail, at most three and "+n more". The Claims header's **View all** opens a gallery of every
+claim (those worth a look first, then proven, outdated at the end), each with its kind, status, and
+its shots, clips, docs and tests with their captions; its viewer's ‹ › walks every claim's media in
+that order, with the claim and the caption above each picture. Harbormaster reads the first 64 kB of proof.md.
 
 Older runs wrote one `## <task id>` section per task (`Tier:`, `Checked:`, `Result:`, `Files:`);
 Harbormaster still reads them for the task bar's colours, but shows no per-task proof any more.
 
-### Accepting a claim, or asking for it
+### Accepting a claim, marking it outdated, or asking for it
 
-A claim that is not proven and not being proved (fail, partial, below its bar, unproven) has two
-buttons on its row in the Claims section. **Accept** records that you take it as it is, in
+A claim that is not proven and not being proved (fail, partial, below its bar, unproven) has
+**Accept** and **Ask to prove** on its row in the Claims section; every claim not already outdated
+also has **Outdated** (below). **Accept** records that you take it as it is, in
 `proof-accepted.json`, which only Harbormaster writes, so it works with the orchestrator gone. It
 writes it on the run's machine under a `proof-accepted.json.lock` directory (broken after a minute
 if left behind), through a temporary file and `mv`, and only if the file still holds what it read,
@@ -179,24 +232,31 @@ so two windows lose neither change; a file that is not a JSON object is never ov
 delete it), and other entries and fields are kept:
 
 ```json
-{ "C2": { "at": "2026-11-17T10:00:00.000Z", "result": "pass — 2 tests (needs a screenshot)" } }
+{ "C1": { "at": "2026-11-17T10:00:00.000Z", "result": "pass — 2 tests (needs a screenshot)" } }
 ```
 
 `result` is the result line accepted: `<pass|fail|partial|pending> — <why>` from proof.md (with
-` (needs a screenshot)` / ` (needs a clip)` below its bar), or `not proven yet`. An acceptance holds
+` (needs <what is missing>)` below its bar, such as ` (needs a screenshot)`), or `not proven yet`. An acceptance holds
 only while the claim's result line is still that one; once proof.md says something else, it
 needs a look again. Unaccept removes its entry. An accepted claim does not need a look: the verdict
 counts it apart (`3 of 4 proven · 1 accepted`). The orchestrator and the `proving` skill leave the file alone.
+
+**Outdated**, beside Accept on every claim not already outdated, says the claim no longer applies
+(a later decision made it obsolete). Harbormaster writes it to `proof-outdated.json` the same way
+and under the same locking rules, with no inbox message: `{ "C3": { "at": "<ISO time>" } }`. It
+holds until you undo it (one click; a claim retired in plan.md has no undo button, as the
+orchestrator owns it). The orchestrator and the `proving` skill read the file, stop proving those
+claims and leave it alone.
 
 **Ask to prove** writes an inbox message (source `harbormaster-proof`, woken like an answer) whose
 first line names the claim, its bar and the result line it is about:
 
 ```
-prove C2 to T2: pass — 2 tests (needs a screenshot)
-Asked from Harbormaster: prove claim C2 ("The new order is saved across restarts") to T2, with a screenshot that shows it, and update its ## C2 section in proof.md.
+prove C1 to T2: pass — 2 tests (needs a screenshot)
+Asked from Harbormaster: prove claim C1 ("Drag a card to reorder the list") to T2, with a screenshot that shows it, and update its ## C1 section in proof.md.
 ```
 
-The orchestrator proves that claim (with the `proving` skill if available), updates its `## C2`
+The orchestrator proves that claim (with the `proving` skill if available), updates its `## C1`
 section, and renames the message `.handled`. Until then, while the result line is unchanged, the
 row reads `asked…`. Like a level request, it does not count as an answer to an open `question.md`.
 (An old run's `prove <task id> to T<n>: …` asks for that task's proof the same way.)
@@ -253,7 +313,7 @@ a `- [user]` line in `decisions.md`, renames the message `.handled` and acts on 
 a finished run means proving its done tasks to the new tier, which sets the run back to running.
 Until `status.json` or `plan.md` shows the level, while the message is unhandled, the tag reads
 `T3 requested…`. A level request does not count as an answer to an open `question.md`. Neither
-does an ask to prove (`prove C<n> to T<n>: …`, see [Accepting a claim](#accepting-a-claim-or-asking-for-it)),
+does an ask to prove (`prove C<n> to T<n>: …`, see [Accepting a claim](#accepting-a-claim-marking-it-outdated-or-asking-for-it)),
 an ask what is blocking, an ask to address review comments, an ask for changes or an ask for another review (below).
 
 ### Asking for changes
