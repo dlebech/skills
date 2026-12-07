@@ -124,7 +124,9 @@ export function claimRows(proof, run = {}, stages = null, finished = false) {
     const pass = isProven(k);
     k.accepted = !pass && a && a.result === line ? a : null;
     k.asked = !pass && !k.accepted && proof?.asks?.get?.(k.id) === line;
-    k.pending = !pass && !k.accepted && !finished && !k.problem && (k.result === "pending" || (gatheringOf(c) && k.result !== "fail"));
+    // A section still being gathered (shots in, no Result: line yet) is pending; its problem
+    // shows once its tasks are done. Only a Result: line Harbormaster can't read stops it.
+    k.pending = !pass && !k.accepted && !finished && !k.unreadable && (k.result === "pending" || (gatheringOf(c) && k.result !== "fail"));
     k.state = stateOf(k);
     return k;
   });
@@ -161,8 +163,9 @@ export function claimResultLine(k) {
   return `${k.result}${k.why ? ` — ${k.why}` : ""}${k.missing ? ` (needs ${needsOf(k)})` : ""}`;
 }
 
-// A row's needs text; rows made before kinds (tests, other callers) have only their tier.
-const needsOf = (k) => k.needs ?? BAR_NEEDS[k.tier];
+// A row's needs text ("a screenshot", "tests"); rows made before kinds (tests, other callers)
+// have only their tier. Undefined when nothing names a bar.
+export const needsOf = (k) => k.needs ?? BAR_NEEDS[k.tier];
 
 // A row's status word and tone, for its pill: tone "pass" | "fail" | "amber" | "muted" | "dim".
 // Below its bar reads "needs a screenshot" / "needs a clip" / "needs a doc reference"; still under
@@ -179,6 +182,20 @@ export function claimPill(k, finished = false) {
     case "unreadable": return { text: "can't read result", tone: "amber" };
     default: return { text: finished ? "not proven" : "not proven yet", tone: "amber" };
   }
+}
+
+// Why a claim is not proven, in one line, or null: what Harbormaster can't read in its section
+// ("2 shots, no Result: line"), what a pass below its bar lacks ("needs a screenshot"), else its
+// result's own words, else what would prove it. Still being proved: only a `Result: pending`
+// line's words. Proven, accepted and outdated rows have none (outdatedReason says why one is
+// outdated). The run pane, the Crew box and the gallery all say this.
+export function whyNot(k) {
+  if (["proven", "accepted", "outdated"].includes(k.state)) return null;
+  if (k.state === "unreadable") return k.problem ?? (k.why || null);
+  if (k.state === "pending") return (k.result === "pending" && k.why) || null;
+  const needs = needsOf(k) ? `needs ${needsOf(k)}` : null;
+  if (k.state === "below") return needs;
+  return (k.result && k.why) || needs;
 }
 
 // Whether a claim wants a look before a merge: not proven and not being proved (failed, partial,

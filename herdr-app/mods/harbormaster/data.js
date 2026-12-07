@@ -19,7 +19,7 @@ import { parseDecidedLines } from "./decided.js";
 import { pendingLevels } from "./levels.js";
 import { tokenText } from "./context.js";
 import { dropCacheArgs } from "./media.js";
-import { proofOf, runTier, parseProofMd, parseAccepted, parseOutdated, acceptedFile, pendingProofs, withAcceptance } from "./proof.js";
+import { proofOf, runTier, parseProofMd, parseAccepted, parseOutdated, claimFile, pendingProofs, withEntry } from "./proof.js";
 import { parsePlanClaims, claimResultLine, finalReviews, pickFinal } from "./claims.js";
 import { SAMPLER, ingest, recordRuns, setStored } from "./resources.js";
 import { writeHistory, writeHistoryBeforeDelete, deleteWait, historyWritten } from "./history.js";
@@ -1075,12 +1075,12 @@ export const dropDecision = (d) => exec("sh", ["-c", DROP, "sh", d.id], { on: d.
 // exit 3, and it is read again), under a mkdir lock, through a temporary file of its own and mv,
 // so two windows clicking at once lose neither. A lock left by a killed writer is broken after a
 // minute, as resources.js does for .resources.json. Every value is an argument, never part of the
-// script: $1 the run directory, $2 what was read, $3 the new text, $4 the file's name (default
-// proof-accepted.json). A failed read, or a file that is not a JSON object, is never overwritten:
+// script: $1 the run directory, $2 what was read, $3 the new text, $4 the file's name
+// (proof-accepted.json or proof-outdated.json). A failed read, or a file that is not a JSON object, is never overwritten:
 // that throws.
 const READ_CLAIM_FILE = '[ -e "$1/$2" ] || exit 0; cat "$1/$2"';
-export const WRITE_ACCEPTED = [
-  'f="$1/${4:-proof-accepted.json}" l="$1/${4:-proof-accepted.json}.lock"',
+export const WRITE_CLAIM_FILE = [
+  'f="$1/$4" l="$1/$4.lock"',
   'if ! mkdir "$l" 2>/dev/null; then',
   '  if [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] && mv "$l" "$l.$$" 2>/dev/null; then',
   '    if [ -n "$(find "$l.$$" -maxdepth 0 -mmin +1 2>/dev/null)" ] || [ -e "$l" ]; then rmdir "$l.$$"; else mv "$l.$$" "$l"; fi',
@@ -1099,9 +1099,9 @@ async function changeClaimFile(run, name, id, entry) {
     const got = await exec("sh", ["-c", READ_CLAIM_FILE, "sh", run.dir, name], { on: run.machine, timeout: readTimeout(run.machine) });
     if (got.code !== 0) throw new Error(`could not read ${name}: ${(got.stderr || "").trim() || `exit ${got.code}`}`);
     let file;
-    try { file = acceptedFile(got.stdout); } catch { throw new Error(`${name} is not a JSON object; fix or delete it, then try again`); }
+    try { file = claimFile(got.stdout); } catch { throw new Error(`${name} is not a JSON object; fix or delete it, then try again`); }
     const was = got.stdout.replace(/\n+$/, "");
-    const out = await exec("sh", ["-c", WRITE_ACCEPTED, "sh", run.dir, was, withAcceptance(file, id, entry), name], { on: run.machine, timeout: readTimeout(run.machine) });
+    const out = await exec("sh", ["-c", WRITE_CLAIM_FILE, "sh", run.dir, was, withEntry(file, id, entry), name], { on: run.machine, timeout: readTimeout(run.machine) });
     if (out.code === 0) return;
     if (out.code !== 3) throw new Error(out.stderr || `could not write ${name}`);
   }

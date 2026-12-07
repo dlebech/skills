@@ -7,7 +7,7 @@ import { facts, agentStatus, programOf, paneBeside, togglePin, focusAgent, openU
 import { OCTOPUS, programIcon, plural, ago, shortRef, runName, withTip, typeTag, TYPE } from "./ui.js";
 import { tokenText, tokenDetail, startedTip, runAgeText } from "./context.js";
 import { liveUsage } from "./resources.js";
-import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, worthALook, hasClaims, outdatedLine, outdatedReason, captionLines, claimWhere } from "./claims.js";
+import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, worthALook, hasClaims, outdatedLine, outdatedReason, captionLines, claimWhere, whyNot } from "./claims.js";
 import { thumbs } from "./viewer.js";
 import { openGallery, mediaItems } from "./gallery.js";
 import { levelChoices, autonomyTip, tierTip } from "./levels.js";
@@ -478,9 +478,11 @@ function claimsSection(view, t, r, stages) {
       .child(failing ? `${failing} of ${plural(k.tests.length, "test")} ✗` : `${plural(k.tests.length, "test")} ✓`);
     const where = claimWhere(k);
     const actions = claimActions(k);
-    // A section Harbormaster can't judge says why after its words; the why line would repeat it.
-    const problem = k.state === "unreadable" ? k.problem ?? k.why : null;
-    const why = k.why && k.why !== problem ? k.why : null;
+    // A section Harbormaster can't judge says why after its words (claims.js whyNot). Unfolded,
+    // the result's own words (a proven claim's too), else why it is not proven.
+    const not = whyNot(k);
+    const problem = k.state === "unreadable" ? not : null;
+    const why = [k.why, problem ? null : not].find((x) => x && x !== problem) ?? null;
     const reason = dim ? outdatedReason(k, ago) : null;
     const caps = captionLines(k);
     const meta = (color) => div().pl(30).text_size(TYPE.meta).text_color(color);

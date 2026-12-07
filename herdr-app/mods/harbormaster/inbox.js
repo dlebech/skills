@@ -14,7 +14,7 @@ import { detachedSend } from "./wake.js";
 import { reportedStatus, orchestratorState, facts } from "./live.js";
 import { stepSig } from "./attention.js";
 import { AI_PREFIX, botText, botCount, commentsText, commentGroups, itemLine, isOpen, commentsSig, commentsUnknown, countedIds, hasNewCounted } from "./comments.js";
-import { claimResultLine, BAR_NEEDS } from "./claims.js";
+import { claimResultLine, needsOf } from "./claims.js";
 import { AUTONOMY, TIER_TEXT, requestLine } from "./levels.js";
 
 // ---- the message text, one builder per kind ----
@@ -122,8 +122,11 @@ export function commentsRequestAll(prs, mode) {
 // first line is the one proof.js pendingProofs() reads back.
 export function claimProveRequest(k) {
   const t = k.tier !== null && k.tier !== undefined ? ` to T${k.tier}` : "";
+  const needs = needsOf(k) ?? "evidence";
+  // "a screenshot that shows it", "tests that show it".
+  const show = /s$/.test(needs) && !/^an? /.test(needs) ? "show" : "shows";
   return `prove ${k.id}${t}: ${claimResultLine(k)}\n`
-    + `Asked from Harbormaster: prove claim ${k.id} ("${k.name}")${t}, with ${k.needs ?? (k.tier !== null && k.tier !== undefined ? BAR_NEEDS[k.tier] : "evidence")} that shows it, and update its ## ${k.id} section in proof.md.`;
+    + `Asked from Harbormaster: prove claim ${k.id} ("${k.name}")${t}, with ${needs} that ${show} it, and update its ## ${k.id} section in proof.md.`;
 }
 
 // The whole message: the request, then one line on what it implies. `finished` says the run is

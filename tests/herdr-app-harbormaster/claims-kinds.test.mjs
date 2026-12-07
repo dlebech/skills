@@ -2,10 +2,10 @@
 // Run: node --import ./loader.mjs --test claims-kinds.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseProofMd, parseFiles, parseOutdated } from "../../herdr-app/mods/harbormaster/proof.js";
+import { parseProofMd, parseFiles, parseOutdated, parseMedia } from "../../herdr-app/mods/harbormaster/proof.js";
 import { claimProveRequest } from "../../herdr-app/mods/harbormaster/inbox.js";
 import { parsePlanClaims, claimRows, claimCounts, claimsVerdict, claimsGaps, claimsAsk, proofState, claimPill,
-  claimActions, claimResultLine, worthALook, withSaid } from "../../herdr-app/mods/harbormaster/claims.js";
+  claimActions, claimResultLine, worthALook, withSaid, whyNot } from "../../herdr-app/mods/harbormaster/claims.js";
 
 const proof = (plan, md, { tier = 2, outdated = {}, accepted = {} } = {}) => ({
   claims: parsePlanClaims(`## Claims\n${plan}`), md: parseProofMd(md), files: null, tier: { tier }, accepted, outdated,
@@ -46,6 +46,16 @@ Shot: d.png
   assert.deepEqual(parseFiles("a.png (one, two), b.png"), ["a.png", "b.png"], "parseFiles still gives paths");
 });
 
+test("a caption after a note, after a comma list, or after a dash with no spaces is kept", () => {
+  assert.deepEqual(parseMedia("a.png (the pane) — after the drop"), [{ path: "a.png", caption: "the pane; after the drop" }]);
+  assert.deepEqual(parseMedia("a.png, b.png — both panes"), [{ path: "a.png", caption: "both panes" }, { path: "b.png", caption: "both panes" }]);
+  assert.deepEqual(parseMedia("a.png—x"), [{ path: "a.png", caption: "x" }]);
+  assert.deepEqual(parseMedia("c1.png — the run pane — two claims"), [{ path: "c1.png", caption: "the run pane — two claims" }]);
+  assert.deepEqual(parseMedia("a.png (before - after), b-c.png"), [{ path: "a.png", caption: "before - after" }, { path: "b-c.png", caption: "" }],
+    "a dash inside a note or a file name is not a caption");
+  assert.deepEqual(parseMedia("see below - later"), [], "no media file before the dash: nothing, as before");
+});
+
 test("Doc: and Docs: lines are references with captions; they need not be files in shared/proof", () => {
   const e = parseProofMd(`## C6 Docs
 Result: pass — documented
@@ -78,9 +88,63 @@ The gallery opens from the header.
   assert.deepEqual(claimActions(k), ["accept", "ask", "outdate"]);
   assert.equal(claimResultLine(k), "unreadable — 2 shots, no Result: line (result only in the heading)");
   assert.equal(k.captions["shared/proof/c7-b.png"], "the overlay");
-  // Unreadable even while its tasks are under way: there is something to look at.
-  const live = claimRows(proof("- C7 The gallery opens — tasks t1", md), { tasks: [{ id: "t1", state: "implementing" }] });
-  assert.equal(live[0].state, "unreadable");
+});
+
+test("a section still being gathered is pending: shots and no Result: line while its task is in implement", () => {
+  const md = "## C1 Drag\nShot: shared/proof/a.png — mid-drag\n## C2 Sort\nResult: proved-ish — mostly\n";
+  const plan = "- C1 Drag — tasks t1\n- C2 Sort — tasks t1";
+  const live = claimRows(proof(plan, md), { tasks: [{ id: "t1" }] }, ["implement"]);
+  assert.equal(live[0].state, "pending");
+  assert.equal(claimPill(live[0]).text, "not proven yet");
+  assert.equal(worthALook(live[0]), false);
+  assert.equal(whyNot(live[0]), null, "nothing to say yet");
+  assert.equal(live[1].state, "unreadable", "a Result: word it doesn't know is wrong now, not later");
+  // Once its task is done (or the run finished), what is missing shows.
+  const done = claimRows(proof(plan, md), { tasks: [{ id: "t1" }] }, ["done"]);
+  assert.deepEqual([done[0].state, done[0].problem], ["unreadable", "1 shot, no Result: line"]);
+  assert.equal(rowsOf(proof(plan, md))[0].state, "unreadable");
+});
+
+test("rules, subheadings and Ran: lines are not text; a heading word pending is pending", () => {
+  const rows = rowsOf(proof("- C1 a\n- C2 b\n- C3 c\n- C4 d", `## C1 a
+### Notes
+
+---
+Ran: abc1234 npm test — pass
+***
+## C2 b — pending
+## C3 c — proven
+## C4 d — pending
+Result: pass — done
+`, { tier: 1 }));
+  assert.deepEqual(rows.map((k) => k.problem), [null, null, "result only in the heading, no Result: line", null]);
+  assert.deepEqual(rows.map((k) => k.state), ["unproven", "unproven", "unreadable", "proven"]);
+  assert.equal(rows[1].result, "pending", "a heading pending reads as Result: pending");
+  const live = claimRows(proof("- C2 b — tasks t1", "## C2 b — pending\n"), { tasks: [{ id: "t1" }] }, ["done"]);
+  assert.equal(live[0].state, "pending", "pending while the run is not finished, even with its tasks done");
+});
+
+test("whyNot: one reason for the run pane, the Crew box and the gallery", () => {
+  const rows = rowsOf(proof("- C1 a — kind ui\n- C2 b — kind ui\n- C3 c — kind ui\n- C4 d — kind logic\n- C5 e\n- C6 f — outdated: gone", `## C1 a
+Shot: a.png
+## C2 b
+Result: fail — the drop is lost
+## C3 c
+Result: pass — 4 tests
+## C4 d
+Result: pass — tests
+Test: sort — pass
+`));
+  assert.deepEqual(rows.map((k) => k.state), ["unreadable", "fail", "below", "proven", "unproven", "outdated"]);
+  assert.deepEqual(rows.map(whyNot), ["1 shot, no Result: line", "the drop is lost", "needs a screenshot", null, "needs a screenshot", null]);
+  assert.equal(whyNot({ state: "accepted", why: "undo works once" }), null);
+});
+
+test("the Ask to prove agrees with its needs, singular or plural", () => {
+  const ask = (plan, md, tier) => claimProveRequest(rowsOf(proof(plan, md, { tier }))[0]).split("\n")[1];
+  assert.match(ask("- C1 a — kind logic", "## C1 a\nResult: fail — no\n", 2), /with tests that show it,/);
+  assert.match(ask("- C1 a — kind ui", "## C1 a\nResult: fail — no\n", 2), /with a screenshot that shows it,/);
+  assert.match(claimProveRequest({ id: "C1", name: "a", tier: null, result: "fail", why: "" }), /with evidence that shows it,/);
 });
 
 test("other unreadable shapes: evidence without a heading result, plain text, a Result: word it doesn't know; an empty section is as before", () => {

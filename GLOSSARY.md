@@ -51,7 +51,7 @@ A claim a revision or the user made obsolete, retired by the orchestrator in pla
 _Avoid_: dropped, removed, obsolete
 
 **Caption**:
-The words after an evidence line's path (`Shot: <path> — <caption>`): what the user sees in it, shown above the picture.
+The words after an evidence line's path (`Shot: <path> — <caption>`): what the user sees in it, shown with the picture: above it in the viewer, under it in the gallery.
 _Avoid_: note, label
 
 ### Agents

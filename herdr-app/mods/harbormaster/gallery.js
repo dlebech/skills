@@ -1,44 +1,43 @@
 // The claims gallery: every claim of a run in one overlay (role "gallery"), each as a block with
 // its header, its shots and clips at a readable size with their captions, its docs and its tests.
 // It is opened by "View all" on the run pane's Claims line and gets a snapshot of the claims as
-// props, as the viewer does; a shot opens the viewer, whose ‹ › walk every claim's shots in this order.
+// props, as the viewer does; a shot opens the viewer, whose ‹ › walk every claim's media in this
+// order. It also keeps the keyboard when a viewer it opened closes.
 
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { openOverlay, closeOverlay } from "herdr";
-import { claimPill, worthALook } from "./claims.js";
+import { claimPill, worthALook, whyNot, outdatedReason } from "./claims.js";
 import { isImage, isVideo } from "./media.js";
-import { want, mb, NOTE, openViewer, playVideo, itemIndex } from "./viewer.js";
+import { want, mb, NOTE, openViewer, playVideo, itemIndex, initOverlayKeys } from "./viewer.js";
 import { pill, PILL_COLOR } from "./cardparts.js";
 import { TYPE, plural } from "./ui.js";
 
-// Why a claim is not proven, in one line: an outdated claim's reason, a section Harbormaster
-// can't read, the result's own words, else what would prove it.
-export function whyNot(k) {
-  if (k.outdated) return k.outdated.why || null;
-  if (k.state === "proven" || k.state === "accepted") return null;
-  return k.problem || k.why || (k.needs ? `needs ${k.needs}` : null);
-}
-
-// A claim row (claims.js claimRows) as the plain data the gallery's props carry.
+// A claim row (claims.js claimRows) as the plain data the gallery's props carry. `why`: why it is
+// not proven (claims.js whyNot), or why it is outdated.
 export const galleryRow = (k, finished = false) => ({
-  id: k.id, name: k.name, kind: k.kind ?? null, state: k.state, pill: claimPill(k, finished), why: whyNot(k),
+  id: k.id, name: k.name, kind: k.kind ?? null, state: k.state, pill: claimPill(k, finished),
+  why: k.outdated ? outdatedReason(k) : whyNot(k),
   files: k.files ?? [], captions: k.captions ?? {}, docs: k.docs ?? [], tests: k.tests ?? [],
   outdated: Boolean(k.outdated), worth: worthALook(k),
 });
 
-// The gallery's order: claims worth a look first, then the rest (proven, accepted, pending), each
-// in plan order; outdated ones apart, for the end.
+// The gallery's order: claims worth a look first, then the ones still being proved, then the
+// accepted, then the proven, each in plan order; outdated ones apart, for the end.
+const RANK = { pending: 1, accepted: 2, proven: 3 };
 export function galleryOrder(rows) {
-  const live = rows.filter((r) => !r.outdated);
-  return { shown: [...live.filter((r) => r.worth), ...live.filter((r) => !r.worth)], outdated: rows.filter((r) => r.outdated) };
+  const rank = (r) => (r.worth ? 0 : RANK[r.state] ?? 0);
+  const live = rows.filter((r) => !r.outdated).map((r, i) => [rank(r), i, r]);
+  live.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return { shown: live.map((x) => x[2]), outdated: rows.filter((r) => r.outdated) };
 }
 
-// Every shot of the run in gallery order, outdated claims last: what the viewer's ‹ › walk.
-// `rows` are gallery rows; a caption is the shot's own, else empty (the viewer shows the file name).
+// Every shot and clip of the run in gallery order, outdated claims last: what the viewer's ‹ ›
+// walk (a clip as a Play card). `rows` are gallery rows; a caption is the file's own, else empty
+// (the viewer shows the file name).
 export function mediaOf(rows) {
   const { shown, outdated } = galleryOrder(rows);
-  return [...shown, ...outdated].flatMap((r) => r.files.filter(isImage).map((rel) => ({
+  return [...shown, ...outdated].flatMap((r) => r.files.filter((f) => isImage(f) || isVideo(f)).map((rel) => ({
     rel, claimId: r.id, claimName: r.name, status: r.pill?.text ?? r.state, caption: r.captions?.[rel] ?? "",
   })));
 }
@@ -92,7 +91,7 @@ function block(view, t, run, items, r, at, on) {
     .child(head)
     .when(Boolean(r.why), (e) => e.child(div().pl(34).text_size(TYPE.meta).text_color(t.dim).child(r.why)))
     .when(media.length > 0, (e) => e.child(h_flex().pl(34).flex_wrap().gap(12).items_start().children(media.map((rel, i) => {
-      const open = isImage(rel) ? () => openViewer(run, items, itemIndex(items, r.id, rel)) : (cx) => playVideo(view, run, rel, cx);
+      const open = isImage(rel) ? (cx) => openFromGallery(view, cx, run, items, itemIndex(items, r.id, rel)) : (cx) => playVideo(view, run, rel, cx);
       return shot(view, t, run, `g-${r.id}-${i}`, rel, r.captions[rel] ?? "", open);
     }))))
     .when(r.docs.length > 0, (e) => e.child(v_flex().pl(34).gap(2).text_size(TYPE.meta).children(r.docs.map((d) =>
@@ -101,7 +100,6 @@ function block(view, t, run, items, r, at, on) {
     .when(r.tests.length > 0, (e) => e.child(h_flex().pl(34).flex_wrap().gap_x(12).gap_y(2).text_size(TYPE.meta).children(r.tests.map((x) =>
       div().text_color(x.ok ? t.muted : t.blocked).child(`${x.ok ? "✓" : "✗"} ${x.name}`)))));
 }
-
 
 // The overlay's view. ← → move the highlighted claim, Enter opens its first shot, Esc closes.
 export function gallery(view, t, p) {
@@ -120,7 +118,7 @@ export function gallery(view, t, p) {
     else if (e.key === "right" && at < nav.length - 1) move(at + 1, cx);
     else if (e.key === "enter") {
       const first = nav[at]?.files.find(isImage);
-      if (first) openViewer(run, items, itemIndex(items, nav[at].id, first));
+      if (first) openFromGallery(view, cx, run, items, itemIndex(items, nav[at].id, first));
     } else if (e.key === "escape") closeOverlay(p.overlay);
     else return;
     cx.stop_propagation();
@@ -147,6 +145,53 @@ export function gallery(view, t, p) {
       .child(div().id("g-close").flex_none().w(26).h(24).rounded(5).flex().items_center().justify_center().bg(t.raised).text_color(t.muted)
         .cursor_pointer().tooltip("Close (Esc)").hover((s) => s.text_color(t.foreground)).on_click(() => closeOverlay(p.overlay)).child("✕")))
     .child(div().px(16).pb(10).flex_none().child(verdict))
+    // A clip that could not be played (viewer.js playVideo).
     .when(Boolean(view.actionError), (e) => e.child(div().px(16).pb(8).text_size(TYPE.meta).text_color(t.blocked).child(view.actionError)))
     .child(list);
+}
+
+// ---- the keyboard after a viewer ----
+
+// Herdr closes the top overlay on Esc itself and gives the keyboard to nobody, so a gallery whose
+// viewer closed would stop hearing ← →. There is no overlay-closed hook: from opening a viewer
+// until the first refocus after it closes, the gallery looks a few times a second. A closed
+// viewer's focus handle throws when asked. Overlay copies share this module, and a handle can't
+// travel in props, so each viewer a gallery opened leaves its handle here, by its overlay id.
+const viewerKeys = new Map();
+const TICK = 250, WAIT_TICKS = 20; // a viewer that never says it opened is given up after 5 s
+
+// The gallery overlay's init (main.js).
+export const initGallery = (view, cx) => initOverlayKeys(view, cx);
+
+// A viewer's init (main.js): one a gallery opened leaves its focus handle for it.
+export function viewerOpened(p, keys) {
+  if (p?.gallery && p.overlay) viewerKeys.set(p.overlay, keys);
+}
+
+// Opens the viewer from the gallery and starts looking for its close.
+function openFromGallery(view, cx, run, items, index) {
+  view.viewerId = openViewer(run, items, index, { gallery: true });
+  view.waited = 0;
+  view.refocus?.cancel();
+  view.refocus = cx.timer.every(TICK, () => refocusAfterViewer(view));
+}
+
+// One look: while the viewer is open nothing happens; once it closed, the gallery takes the
+// keyboard back and stops looking.
+export function refocusAfterViewer(view) {
+  const h = viewerKeys.get(view.viewerId);
+  if (h ? isOpen(h) : ++view.waited < WAIT_TICKS) return;
+  viewerKeys.delete(view.viewerId);
+  if (!view.keys) return stopRefocus(view);
+  view.keys.focus();
+  if (view.keys.is_focused()) stopRefocus(view);
+}
+
+function isOpen(h) {
+  try { h.is_focused(); return true; } catch { return false; }
+}
+
+function stopRefocus(view) {
+  view.refocus?.cancel();
+  view.refocus = null;
 }

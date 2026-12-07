@@ -398,13 +398,17 @@ with why (`outdated: replaced by C6`, or `you marked it outdated 3m ago`) and, o
 **View all**, on the Claims fold line, opens the claims gallery (`gallery.js`), an overlay with every
 claim as a block: its id, words, kind and pill, why it is not proven in one dim line, then its shots and
 clips at a readable size, each with its caption under it (its file name when it has none), its `Doc:`
-lines and its tests. Claims worth a look come first, then the rest in plan order; outdated ones fold
-under one `n outdated claims` line at the end, dimmed once unfolded. `←` `→` move between claims (the
-list scrolls to the one marked), Enter opens its first shot, Esc closes. A shot opens the viewer, from
-the gallery or from a row's thumbnails alike, and its `‹` `›` (or `←` `→`) walk every claim's shots in
-gallery order, not just one claim's. Above each image the viewer says whose shot it is, `C3 · Undo puts
-the card back · partial`, with the shot's caption under it and `4/11` beside it. A run from before
-claims still opens its task's own screenshots, as before.
+lines and its tests. Claims worth a look come first, then the ones still being proved, then the
+accepted, then the proven, each in plan order; outdated ones fold under one `n outdated claims` line
+at the end, dimmed once unfolded. `←` `→` move between claims (the list scrolls to the one marked),
+Enter opens its first shot, Esc closes. A shot opens the viewer, from
+the gallery or from a row's thumbnails alike, and its `‹` `›` (or `←` `→`) walk every claim's media in
+gallery order, not just one claim's: a clip is a `▶ Play` card that opens the system player, as a
+clip's thumbnail does. Above each one the viewer says whose it is, `C3 · Undo puts the card back ·
+partial`, with its caption under that and `4/11` beside it. A run from before claims still opens its
+task's own screenshots, as before. The gallery is a snapshot taken when it opens: an Accept or
+Outdated click in the run pane, or proof merged meanwhile, shows in it once it is opened again. When a
+viewer it opened closes, the gallery takes the keyboard back (Herdr's Esc gives it to nobody).
 
 Under the claims, the whole-branch checks (suite, build, lint, CI) are one line from proof.md's
 `Checks:` header: `Checks ✓ 1497 tests, build, lint, CI` in green, `Checks ✗ …` in red, or dim while

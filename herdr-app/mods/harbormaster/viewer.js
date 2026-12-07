@@ -17,31 +17,12 @@ const RECHECK_BAD = 300000; // one that failed or was too large, less often: eac
 
 const keyOf = (run, rel) => `${run.machine ?? ""}|${run.dir}|${rel}`;
 
-// An overlay copy's keyboard and scroll position (the viewer's and the gallery's), made once in main.js init.
-// Overlay copies share this module, so the newest viewer's focus handle is kept here for the gallery.
-let viewerKeys = null;
-export function initOverlayKeys(view, cx, role) {
+// An overlay copy's keyboard and scroll position (the viewer's and the gallery's), made once in
+// main.js init: it takes the keyboard (← →) as it opens.
+export function initOverlayKeys(view, cx) {
   view.keys = cx.focus_handle();
   view.keys.focus();
   view.scroll = ScrollHandle.new();
-  if (role === "viewer") viewerKeys = view.keys;
-  // Herdr closes the top overlay on Esc itself and gives the keyboard to nobody, and the gallery's
-  // last redraw comes while the closing viewer still has it: so the gallery looks again, a few times a second.
-  // The timer is owned by this view (TaskOptions.owner defaults to the view being set up in init), so it
-  // stops when the gallery closes (seen in the sandbox: its ticks end with the overlay).
-  if (role === "gallery") cx.timer.every(250, () => refocusAfterViewer(view));
-}
-
-// A gallery whose viewer closed would stop hearing ← →: it takes the keyboard back when neither it
-// nor a viewer has it.
-export function refocusAfterViewer(view) {
-  if (!view.keys || view.keys.is_focused() || viewerHasKeys()) return;
-  view.keys.focus();
-}
-
-// A closed viewer's handle throws when asked: that viewer is gone.
-function viewerHasKeys() {
-  try { return Boolean(viewerKeys?.is_focused()); } catch { viewerKeys = null; return false; }
 }
 
 // Notes that a shown file is wanted; nothing is copied until startCopies.
@@ -115,17 +96,19 @@ export function itemIndex(items, claimId, rel) {
   return Math.max(own >= 0 ? own : items.findIndex((x) => x.rel === rel), 0);
 }
 
-// The viewer's list: `items` ({rel, claimId, claimName, status, caption}), or an old run's plain file names.
+// The viewer's list: `items` ({rel, claimId, claimName, status, caption}; a clip among them is a
+// Play card), or an old run's plain file names.
 export const viewerItems = (p) => (p.items ?? p.files ?? []).map((x) => (typeof x === "string" ? { rel: x } : x));
 
 // The viewer is its own overlay copy of the mod (role "viewer"); it copies and shows the files itself.
 // It takes most of the window (a share, not pixels), since proof screenshots are often full screens.
-// `files`: plain names, or media items (one claim's shot each, with its caption).
-export function openViewer(run, files, index) {
+// `files`: plain names, or media items (one claim's shot or clip each, with its caption). `extra`
+// props go along (gallery.js marks the viewers it opens). Returns the overlay's id.
+export function openViewer(run, files, index, extra = {}) {
   const list = files.length && typeof files[0] === "object" ? { items: files } : { files };
-  openOverlay({
+  return openOverlay({
     mod: "harbormaster", kind: "dialog", width: 0.94, height: 0.94,
-    props: { role: "viewer", dir: run.dir, machine: run.machine ?? null, ...list, index, title: run.branch ?? "" },
+    props: { role: "viewer", dir: run.dir, machine: run.machine ?? null, ...list, index, title: run.branch ?? "", ...extra },
   });
 }
 
@@ -157,8 +140,9 @@ function openFull(run, rel, m) {
 }
 
 // The viewer overlay's view: the image scaled to fit, its name, open in the image app, and previous/next.
-// A click on the image opens it in the image app too. With claims, a caption block above it: the
-// claim (ID, words, status) and the shot's caption. ← → move too, once the overlay has the keyboard.
+// A click on the image opens it in the image app too; a clip is a "▶ Play" card that opens the system
+// player. With claims, a caption block above it: the claim (ID, words, status) and the shot's
+// caption. ← → move too, once the overlay has the keyboard.
 export function viewer(view, t, p) {
   const items = viewerItems(p);
   const n = items.length;
@@ -167,14 +151,15 @@ export function viewer(view, t, p) {
   const item = items[i];
   const rel = item?.rel;
   const name = rel ? rel.split("/").pop() : "";
-  const m = rel ? want(view, run, rel) : null;
-  for (const j of [i - 1, i + 1]) if (items[j]) want(view, run, items[j].rel);
+  const clip = Boolean(rel && isVideo(rel));
+  const m = rel && !clip ? want(view, run, rel) : null;
+  for (const j of [i - 1, i + 1]) if (items[j] && !isVideo(items[j].rel)) want(view, run, items[j].rel);
   const goTo = (to, cx) => { view.viewIndex = to; cx.notify(); };
   const go = (to) => (_e, cx) => goTo(to, cx);
   const btn = (id, label, onClick, tip) => div().id(id).flex_none().w(26).h(24).rounded(5).flex().items_center().justify_center()
     .bg(t.raised).text_color(onClick ? t.muted : t.dim).opacity(onClick ? 1 : 0.45).text_size(14)
     .when(Boolean(onClick), (el) => el.cursor_pointer().tooltip(tip).hover((s) => s.text_color(t.foreground)).on_click(onClick)).child(label);
-  const body = !m ? "No image" : m.state === "ready" ? null
+  const body = clip ? null : !m ? "No image" : m.state === "ready" ? null
     : m.state === "large" ? `Too large to preview (${mb(m.size)}). Open it from ${p.machine ? `${p.machine}` : "the run folder"}.`
     : m.state === "error" ? `${NOTE.error}: ${m.error}` : NOTE.loading;
   const counter = p.title ? `${p.title} · ${i + 1}/${n}` : `${i + 1}/${n}`;
@@ -200,6 +185,15 @@ export function viewer(view, t, p) {
       .child(btn("v-next", "›", i < n - 1 ? go(i + 1) : null, "Next (→)"))
       .child(btn("v-close", "✕", () => closeOverlay(p.overlay), "Close (Esc)")))
     .child(div().flex_1().min_h(0).p(12).flex().items_center().justify_center().text_color(t.dim)
-      .child(body ?? div().id("v-image").size_full().cursor_pointer().tooltip("Open full size in the image app")
+      .child(clip ? playCard(view, t, run, rel) : body ?? div().id("v-image").size_full().cursor_pointer().tooltip("Open full size in the image app")
         .on_click(() => openFull(run, rel, m)).child(image(m.path).size_full())));
+}
+
+// A clip in the viewer's walk: a card that opens it in the system player, and why it could not.
+function playCard(view, t, run, rel) {
+  return v_flex().items_center().gap(8)
+    .child(div().id("v-play").px(18).py(12).rounded(8).bg(t.raised).text_size(16).text_color(t.foreground).cursor_pointer()
+      .tooltip(`Play ${rel} in the system player`).hover((s) => s.opacity(0.85))
+      .on_click((_e, cx) => playVideo(view, run, rel, cx)).child("▶ Play"))
+    .when(Boolean(view.actionError), (e) => e.child(div().text_size(12).text_color(t.blocked).child(view.actionError)));
 }

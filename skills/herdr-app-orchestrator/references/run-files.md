@@ -101,7 +101,7 @@ spec's words. Harbormaster shows them in the run pane's Claims section.
 
   | Kind | T0 | T1 | T2 | T3 |
   | --- | --- | --- | --- | --- |
-  | `ui` | green suite | named tests | a screenshot (or a clip) | a clip |
+  | `ui` | green suite (not checked) | named tests (not checked) | a screenshot (or a clip) | a clip |
   | `logic` | green suite | named tests | named tests | named tests |
   | `docs` | a `Doc:` line | a `Doc:` line | a `Doc:` line | a `Doc:` line |
   | `flow` | a clip | a clip | a clip | a clip |
@@ -160,7 +160,8 @@ Doc: docs/lists.md#reorder — the drag and keyboard steps
 One `## C<n>` section per claim of plan.md, updated (never repeated) as each task that serves it
 merges. Its first line under the heading is `Result: pass|fail|partial|pending — <one line>`; then
 evidence lines, one piece of evidence each, repeatable, each with a caption after ` — `: what the
-user sees in it. Harbormaster shows the caption above the picture in its viewer and gallery.
+user sees in it. Harbormaster shows the caption with the picture: above it in the viewer, under it
+in the gallery.
 
 - `Shot: <path> — <caption>` a screenshot;
 - `Clip: <path> — <caption>` a recording, for flows;
@@ -214,9 +215,10 @@ The verdict counts claims and names the first that is not proven: `3 of 4 proven
 reorder`, with the tier and the checks in its hover. The merge ask (the Needs-you box) shows the
 claims worth a look first (failed, partial, below their bar, unproven), then proven ones with a
 thumbnail, at most three and "+n more". The Claims header's **View all** opens a gallery of every
-claim (those worth a look first, then proven, outdated at the end), each with its kind, status, and
-its shots, clips, docs and tests with their captions; its viewer's ‹ › walks every claim's media in
-that order, with the claim and the caption above each picture. Harbormaster reads the first 64 kB of proof.md.
+claim (those worth a look first, then the ones still being proved, then accepted, then proven,
+outdated at the end), each with its kind, status, and its media, docs and tests with their captions;
+its viewer's ‹ › walks every claim's media in that order (a clip as a ▶ Play card that opens the
+system player), with the claim and the caption above each one. Harbormaster reads the first 64 kB of proof.md.
 
 Older runs wrote one `## <task id>` section per task (`Tier:`, `Checked:`, `Result:`, `Files:`);
 Harbormaster still reads them for the task bar's colours, but shows no per-task proof any more.

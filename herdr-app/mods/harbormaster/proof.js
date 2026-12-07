@@ -1,7 +1,8 @@
 // A run's proof files: each task's `Proof:` line and the run's `Proof tier:` from plan.md,
 // proof.md (claim sections, read by claims.js, and an old run's task sections), and the user's
-// say on a claim: proof-accepted.json, proof-outdated.json and the "prove …" inbox line. No herdr imports, so it can
-// be run under plain node. The format is in skills/herdr-app-orchestrator/references/run-files.md.
+// say on a claim: proof-accepted.json, proof-outdated.json and the "prove …" inbox line. No herdr
+// imports, so it can be run under plain node. The format is in
+// skills/herdr-app-orchestrator/references/run-files.md.
 
 // The tier texts live in levels.js, with the other header tags' texts; re-exported here.
 export { TIER_TEXT, tierTip } from "./levels.js";
@@ -33,10 +34,38 @@ export const parseFiles = (val) => parseMedia(val).map((m) => m.path);
 
 // A `Shot:` / `Clip:` value → [{path, caption}]: one path and its caption after a dash
 // ("c1.png — the run pane, two claims"), or the old comma-separated list, where a note in
-// parentheses after a path is its caption ("a.png, b.png (after the drop)").
+// parentheses after a path is its caption ("a.png, b.png (after the drop)"). A caption after a
+// dash goes to every path before it ("a.png, b.png — both panes"), after any note of its own
+// ("a.png (the pane) — after the drop" → "the pane; after the drop").
 export function parseMedia(val) {
-  const one = /^(\S+)\s+[—–-]\s+(.*)$/.exec(val.trim());
-  if (one && MEDIA_FILE.test(one[1])) return [{ path: one[1], caption: one[2].trim() }];
+  const tail = trailingCaption(val.trim());
+  if (tail) {
+    const head = mediaList(tail.head);
+    if (head.length) return head.map((m) => ({ path: m.path, caption: [m.caption, tail.caption].filter(Boolean).join("; ") }));
+  }
+  return mediaList(val);
+}
+
+// The value split at its first dash outside parentheses that has a space on both sides, or an
+// em or en dash right after a media file ("a.png—x"): {head, caption}, else null.
+function trailingCaption(v) {
+  let depth = 0;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && /[—–-]/.test(c)) {
+      const head = v.slice(0, i), rest = v.slice(i + 1);
+      const spaced = /\s$/.test(head) && /^\s/.test(rest);
+      const glued = c !== "-" && MEDIA_FILE.test(/[^\s,()]*$/.exec(head)[0]);
+      if (spaced || glued) return { head: head.trim(), caption: rest.trim() };
+    }
+  }
+  return null;
+}
+
+// The comma-separated list, each path with its notes in parentheses as its caption.
+function mediaList(val) {
   const out = [];
   let depth = 0, cur = "";
   for (const c of val) {
@@ -65,14 +94,16 @@ export const emptyClaim = () => ({ result: null, why: "", unreadable: null, shot
 
 // Why a claim's section can't be judged, or null when it can (it has a Result: line) or holds
 // nothing: "2 shots, no Result: line", "2 shots, no Result: line (result only in the heading)",
-// "Result: proved-ish — first word not pass/fail/partial/pending".
+// "result only in the heading, no Result: line", "Result: proved-ish — first word not
+// pass/fail/partial/pending".
 export function sectionProblem(e) {
   if (!e || e.result) return null;
   if (e.unreadable) return `Result: ${e.unreadable.split(/\s+/)[0]} — first word not pass/fail/partial/pending`;
   const n = (x, one) => (x ? `${x} ${one}${x === 1 ? "" : "s"}` : null);
   const have = [n(e.shots.length, "shot"), n(e.clips.length, "clip"), n(e.tests.length, "test"), n(e.docs.length, "doc")].filter(Boolean);
   if (!have.length && !e.notes && !e.heading) return null;
-  return `${have.length ? have.join(", ") : e.notes ? "text" : "nothing"}, no Result: line${e.heading ? " (result only in the heading)" : ""}`;
+  if (!have.length && !e.notes) return "result only in the heading, no Result: line";
+  return `${have.length ? have.join(", ") : "text"}, no Result: line${e.heading ? " (result only in the heading)" : ""}`;
 }
 
 // A `Result:` value → {result: "pass" | "fail" | "partial" | "pending", why}, null when its first
@@ -84,6 +115,10 @@ export function parseResult(val) {
   const result = r && RESULT_WORDS[r[1].toLowerCase()];
   return result ? { result, why: r[2].trim() } : null;
 }
+
+// Text under a claim heading that is neither evidence nor a result: not a blank line, a rule
+// (`---`, `***`), a subheading (`### Notes`) or a `Ran:` line, which any section may hold.
+const isNote = (line) => Boolean(line.trim()) && !/^\s*(?:([-*_])(?:\s*\1){2,}\s*$|#|[-*\s]*Ran:)/i.test(line);
 
 export function parseProofMd(text) {
   const out = { tier: null, checks: null, reviewed: [], tasks: {}, claims: {}, cut: false };
@@ -97,8 +132,11 @@ export function parseProofMd(text) {
       const id = h[1].replace(/[.:)]+$/, "");
       if (isClaimId(id)) {
         claim = out.claims[id] = emptyClaim();
+        // "## C3 Drag — pending" is still being gathered, like a `Result: pending` line.
         const word = /\s[—–-]\s*(\w+)\W*$/.exec(line)?.[1];
-        if (word && parseResult(word)) claim.heading = word;
+        const r = word && parseResult(word);
+        if (r?.result === "pending") claim.result = "pending";
+        else if (r) claim.heading = word;
       }
       else cur = out.tasks[h[1]] = { tier: null, checked: "", result: null, why: "", files: [] };
       continue;
@@ -106,7 +144,7 @@ export function parseProofMd(text) {
     // `Test:` only: "Tests: 4 passed" is a note, not a test named "4 passed".
     const kv = /^[-*\s]*(Tier|Checks|Reviewed|Checked|Result|Files|Shots?|Test|Clips?|Docs?):\s*(.*)$/i.exec(line);
     if (!kv) {
-      if (claim && line.trim()) claim.notes++;
+      if (claim && isNote(line)) claim.notes++;
       continue;
     }
     const key = kv[1].toLowerCase().replace(/^(shot|clip|doc)s$/, "$1"), val = kv[2].trim();
@@ -175,7 +213,7 @@ export const gatheringStage = (stage) => GATHERING.has(stage);
 // to be proved). Entries that are not objects are left out; a missing or broken file is {}.
 export function parseOutdated(text) {
   let v;
-  try { v = acceptedFile(text); } catch { return {}; }
+  try { v = claimFile(text); } catch { return {}; }
   return Object.fromEntries(Object.entries(v).filter(([, e]) => e && typeof e === "object" && !Array.isArray(e))
     .map(([id, e]) => [id, { at: typeof e.at === "string" ? e.at : null, why: typeof e.why === "string" ? e.why : "" }]));
 }
@@ -184,23 +222,24 @@ export function parseOutdated(text) {
 // (missing, broken) is {}. For showing: a broken file accepts nothing.
 export function parseAccepted(text) {
   let v;
-  try { v = acceptedFile(text); } catch { return {}; }
+  try { v = claimFile(text); } catch { return {}; }
   return Object.fromEntries(Object.entries(v).filter(([, e]) => e && typeof e.result === "string"));
 }
 
-// proof-accepted.json (or proof-outdated.json) as written, for changing it: {} when empty or missing; throws when it
-// holds something that is not a JSON object, so a hand-edited file is never overwritten.
-export function acceptedFile(text) {
+// proof-accepted.json or proof-outdated.json as written, for changing it: {} when empty or
+// missing; throws when it holds something that is not a JSON object, so a hand-edited file is
+// never overwritten.
+export function claimFile(text) {
   if (!(text ?? "").trim()) return {};
   const v = JSON.parse(text);
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not a JSON object");
   return v;
 }
 
-// The file after accepting (entry) or unaccepting (null) one claim, as the text to write (also
-// proof-outdated.json's, after Outdated or its undo). Other
-// entries, and other fields of this one, are kept as they are.
-export function withAcceptance(file, id, entry) {
+// One of those files after setting one claim's entry (Accept, Outdated) or removing it (null:
+// Unaccept, Not outdated), as the text to write. Other entries, and other fields of this one, are
+// kept as they are.
+export function withEntry(file, id, entry) {
   const out = { ...file };
   if (entry) out[id] = { ...(out[id] && typeof out[id] === "object" ? out[id] : {}), ...entry }; else delete out[id];
   return `${JSON.stringify(out, null, 2)}\n`;

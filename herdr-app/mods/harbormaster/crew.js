@@ -17,7 +17,7 @@ import { ageText } from "./attention.js";
 import { SNOOZE_CHOICES, snoozed, splitSnoozed, loadSnoozed, setSnooze, wakeSnoozes } from "./snooze.js";
 import { openNewRun, openStartCaptain, reviewStarting } from "./newrun.js";
 import { primaryOf, isMergeAsk, requestingFor } from "./needaction.js";
-import { claimsAsk, checksLine, reviewedLine, withSaid, withAsked, claimActions } from "./claims.js";
+import { claimsAsk, checksLine, reviewedLine, withSaid, withAsked, claimActions, whyNot } from "./claims.js";
 import { attOf, needItemsOf, said } from "./needitems.js";
 import { runStatus, runFacts, newDecisionsNote, needButton, needLines, boxConfirm, waitOnField } from "./needbox.js";
 import { levelTags, runTypeTag, cardBesideOrchestrator, proofAction } from "./runpane.js";
@@ -337,8 +337,8 @@ function mergeClaims(m, r) {
   const reviewed = boxReviewed(r);
   if (!rows.length && !checks && !reviewed) return null;
   const tone = (k) => (k.state === "fail" ? t.blocked : k.look ? AMBER(t) : PASS(t));
-  // Why it wants a look: what Harbormaster can't read in its section ("2 shots, no Result: line"), else its result's why.
-  const reason = (k) => (k.state === "unreadable" && k.problem) || k.why || null;
+  // Why it wants a look (claims.js whyNot): "2 shots, no Result: line", "needs a screenshot".
+  const reason = whyNot;
   const row = (k) => h_flex().id(`crew-claim-${r.key}-${k.id}`).gap(8).items_center().min_w(0)
     .tooltip([`${k.id} ${k.name}`, reason(k), k.ac ? `AC ${k.ac}` : null].filter(Boolean).join("\n"))
     .child(div().flex_none().w(18).text_size(10.5).font_semibold().text_color(tone(k)).child(k.id))

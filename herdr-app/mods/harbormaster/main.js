@@ -31,7 +31,7 @@ import { mergePath } from "./mergepath.js";
 import { sceneFacts, exportFacts } from "./sceneexport.js";
 import { crew } from "./crew.js";
 import { viewer, startCopies, initOverlayKeys } from "./viewer.js";
-import { gallery } from "./gallery.js";
+import { gallery, initGallery, viewerOpened } from "./gallery.js";
 import { harbor, rail } from "./harbor.js";
 import { statsView } from "./stats.js";
 import { weekReads } from "./bridgeweek.js";
@@ -177,7 +177,8 @@ export default class Harbormaster extends View {
     this.reply.on("submit", (_e, cx) => submitReply(this, cx));
     if (role === "newrun") { initNewRun(this, cx); return; }
     // The viewer and the gallery take the keyboard (← →) as they open.
-    if (role === "viewer" || role === "gallery") { initOverlayKeys(this, cx, role); return; }
+    if (role === "viewer") { initOverlayKeys(this, cx); viewerOpened(props(), this.keys); return; }
+    if (role === "gallery") { initGallery(this, cx); return; }
     if (!DATA_ROLES.has(role)) return;
     // The popup's own copy doesn't listen: a command that closed or replaced the popup would end it.
     if (!checking() && role !== "harbor" && !((role === "run" || role === "stats" || role === "cards" || role === "crew") && props()?.overlay)) cx.spawn((cx) => listenCounted(this, cx));
