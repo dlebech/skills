@@ -17,7 +17,7 @@ import { ageText } from "./attention.js";
 import { SNOOZE_CHOICES, snoozed, splitSnoozed, loadSnoozed, setSnooze, wakeSnoozes } from "./snooze.js";
 import { openNewRun, openStartCaptain, reviewStarting } from "./newrun.js";
 import { primaryOf, isMergeAsk, requestingFor } from "./needaction.js";
-import { claimsAsk, checksLine, reviewedLine, withSaid, withAsked, claimActions } from "./claims.js";
+import { claimsAsk, checksLine, reviewedLine, withSaid, withAsked, claimActions, whyNot } from "./claims.js";
 import { attOf, needItemsOf, said } from "./needitems.js";
 import { runStatus, runFacts, newDecisionsNote, needButton, needLines, boxConfirm, waitOnField } from "./needbox.js";
 import { levelTags, runTypeTag, cardBesideOrchestrator, proofAction } from "./runpane.js";
@@ -180,18 +180,28 @@ export function harborHeader(m) {
     .children([captainLink(m)].filter(Boolean));
 }
 
-// A small heading over a group, a toggle when the group folds: "▾ Working · 2", with an
-// optional action at its right. Generic, so every group of compact rows looks the same.
+// A small heading over a group, a toggle when the group folds: "▾ WORKING (2)", the title in
+// capitals and bold, the count in a small pill, with an optional action at its right. Generic, so
+// every group of compact rows looks the same.
 function sectionHead(m, { key, title, count, tone = null, foldable = true, open = true, action = null }) {
   const { view, t } = m;
   const head = h_flex().id(`crew-group-${key}`).flex_none().h(22).px(PAD).gap(5).items_center()
-    .text_size(10.5).font_semibold().text_color(tone ?? t.dim);
+    .text_size(10.5).font_bold().text_color(tone ?? t.dim);
   const label = h_flex().id(`crew-fold-${key}`).flex_none().gap(5).items_center()
     .when(foldable, (el) => el.cursor_pointer().hover((st) => st.text_color(t.foreground)).on_click(toggleFold(view, `crew-${key}`, open))
       .child(svg(`mods/harbormaster/chevron-${open ? "down" : "right"}.svg`).size(10).flex_none()))
-    .child(`${title} · ${count}`);
+    .child(headTitle(title)).child(countPill(t, key, count, tone));
   return head.child(label).child(div().flex_1()).when(Boolean(action), (el) => el.child(action));
 }
+
+// A group heading's title: in capitals.
+const headTitle = (title) => div().flex_none().child(String(title).toUpperCase());
+
+// A group heading's count as a small rounded pill: filled with the heading's tone (red, amber)
+// and dark text, else a faint fill and muted text.
+const PILL_TEXT = "#1e1f22";
+const countPill = (t, key, count, tone = null) => h_flex().id(`crew-count-${key}`).flex_none().min_w(18).h(16).px(5).rounded(8).justify_center().items_center()
+  .bg(tone ?? t.foreground + "12").text_size(10.5).font_bold().text_color(tone ? PILL_TEXT : t.muted).child(String(count));
 
 // A group: its heading, then its rows while open. `rows` is called only then. A group is a
 // heading and compact rows with an optional action, so other lists (review requests, …) reuse it.
@@ -337,12 +347,15 @@ function mergeClaims(m, r) {
   const reviewed = boxReviewed(r);
   if (!rows.length && !checks && !reviewed) return null;
   const tone = (k) => (k.state === "fail" ? t.blocked : k.look ? AMBER(t) : PASS(t));
+  // Why it wants a look (claims.js whyNot): "2 shots, no Result: line", "needs a screenshot".
+  const reason = whyNot;
   const row = (k) => h_flex().id(`crew-claim-${r.key}-${k.id}`).gap(8).items_center().min_w(0)
-    .tooltip([`${k.id} ${k.name}`, k.why, k.ac ? `AC ${k.ac}` : null].filter(Boolean).join("\n"))
+    .tooltip([`${k.id} ${k.name}`, reason(k), k.ac ? `AC ${k.ac}` : null].filter(Boolean).join("\n"))
     .child(div().flex_none().w(18).text_size(10.5).font_semibold().text_color(tone(k)).child(k.id))
     .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.foreground)
-      .child(k.why ? `${k.name} · ${k.why}` : k.name))
-    .children(k.look ? claimActions(k).map((a) => proofAction(view, t, r, k, a, quietButton)) : []);
+      .child(reason(k) ? `${k.name} · ${reason(k)}` : k.name))
+    // Outdated stays in the run's pane: the box is too small for a third button.
+    .children(k.look ? claimActions(k).filter((a) => a !== "outdate").map((a) => proofAction(view, t, r, k, a, quietButton)) : []);
   const pane = () => openOverlay({ mod: "harbormaster", kind: "dialog", width: 560, height: 700, props: { ...runProps(r), proof: true } });
   // Commits after the last review are the first thing worth a look; a quiet Reviewed line goes after the checks.
   const reviewedRow = reviewed && div().id(`crew-reviewed-${r.key}`).truncate().text_size(11)
@@ -448,7 +461,7 @@ function needsSection(m) {
   const g = GROUPS[0];
   const none = emptyNote(g, needs, entries.length);
   if (none) return [h_flex().id("crew-group-needs").flex_none().pt(10).pb(4).px(PAD).gap(6).items_center().text_size(10.5)
-    .child(div().flex_none().font_semibold().text_color(t.dim).child(g.title)).child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(none))];
+    .child(headTitle(g.title).font_bold().text_color(t.dim)).child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(none))];
   if (!needs) return [];
   const list = needQueue(groups.needs, m.decisions);
   const expanded = expandedItem(list, view.needsOpen);
@@ -458,7 +471,8 @@ function needsSection(m) {
   const open = unfolded(view, moreKey, false);
   const { slots, extra } = needsSlots(list, expanded, all ? { limit: Infinity } : { open });
   return [
-    h_flex().id("crew-group-needs").flex_none().h(22).px(PAD).items_center().text_size(10.5).font_semibold().text_color(t.blocked).child(`${g.title} · ${needs}`),
+    h_flex().id("crew-group-needs").flex_none().h(22).px(PAD).gap(5).items_center().text_size(10.5).font_bold().text_color(t.blocked)
+      .child(headTitle(g.title)).child(countPill(t, "needs", needs, t.blocked)),
     ...slots.map(({ x: q, box }) => (q.kind === "decision" ? (box ? decisionCard(m, q.it) : decisionRow(m, q.it, pick(q)))
       : box ? needCard(m, q.x) : needRow(m, q.x, canExpand(q.x) ? pick(q) : null))),
     ...(extra > 0 ? [h_flex().id("crew-needs-more").flex_none().px(PAD).h(20).items_center()
@@ -540,7 +554,7 @@ function nextSection(m) {
   // Everything snoozed: only the dim line, not an empty amber header.
   if (!items.length && asleep.length && !err) return sleepRows;
   if (!items.length && err) return [h_flex().id("crew-group-next").flex_none().h(22).px(PAD).gap(6).items_center().text_size(10.5)
-    .child(div().flex_none().font_semibold().text_color(t.dim).child("Next for you · ?"))
+    .child(h_flex().flex_none().gap(5).items_center().font_bold().text_color(t.dim).child(headTitle("Next for you")).child(countPill(t, "next", "?")))
     .child(div().min_w(0).truncate().text_color(t.dim).child(err)), ...sleepRows];
   return section(m, {
     key: "next", title: "Next for you", count: items.length, tone: AMBER(t),

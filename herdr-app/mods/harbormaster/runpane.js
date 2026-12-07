@@ -2,17 +2,18 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
-import { acceptProof, unacceptProof, overBudget, taskTone, oneWay, PR_TONE, markOpened } from "./data.js";
+import { acceptProof, unacceptProof, outdateClaim, unoutdateClaim, overBudget, taskTone, oneWay, PR_TONE, markOpened } from "./data.js";
 import { facts, agentStatus, programOf, paneBeside, togglePin, focusAgent, openUrl, closeOwnPane } from "./live.js";
 import { OCTOPUS, programIcon, plural, ago, shortRef, runName, withTip, typeTag, TYPE } from "./ui.js";
 import { tokenText, tokenDetail, startedTip, runAgeText } from "./context.js";
 import { liveUsage } from "./resources.js";
-import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, worthALook, hasClaims } from "./claims.js";
+import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, claimsHead, hasClaims, outdatedLine, outdatedReason, captionLines, claimWhere, whyNot } from "./claims.js";
 import { thumbs } from "./viewer.js";
+import { openGallery, mediaItems } from "./gallery.js";
 import { levelChoices, autonomyTip, tierTip } from "./levels.js";
 import { stepText, quietText, flowState, ciState } from "./attention.js";
 import { mergePath } from "./mergepath.js";
-import { paneSections, agentsSummary, auditDecisions } from "./paneorder.js";
+import { paneSections, agentsSummary } from "./paneorder.js";
 import { newDecisions, newSinceText } from "./tell.js";
 import { reviewText, prStateText, prFacts } from "./prfacts.js";
 import { decisionsSeen, markDecisionsSeen } from "./telling.js";
@@ -22,7 +23,7 @@ import { askClick } from "./askclick.js";
 import { issueLinkPill } from "./issuelinks.js";
 import { reviewFlows } from "./tracking.js";
 import { showsFlow } from "./needaction.js";
-import { T, drawnInPane, pill, withContext, withUsage, statusDot, STAGE, stagesOf, taskStrip, tasksText, noteRows, actionButton, actionRow, PASS, AMBER, isOpen, runProps } from "./cardparts.js";
+import { T, drawnInPane, pill, withContext, withUsage, statusDot, STAGE, stagesOf, taskStrip, tasksText, noteRows, actionButton, actionRow, PASS, AMBER, isOpen, runProps, PILL_COLOR } from "./cardparts.js";
 import { needItemsOf, markProofRead, firstToOpen, reviewedOf, said, isFinished, claimRowsOf, pathLink } from "./needitems.js";
 import { blockingAction, addressRows, flowToggle, runFacts, waitNote, needBox, cardNotes } from "./needbox.js";
 
@@ -260,16 +261,11 @@ function prDetail(t, pr, i, related = false, away = false) {
         .child(div().child(`${pr.repo ?? shortRef(pr.url)}${pr.number ? ` #${pr.number}` : ""}`))
         .when(Boolean(checkText), (el) => el.child(div().text_color(checkColor).child(checkText)))
         .when(Boolean(review), (el) => el.child(div().text_color(review[1] === "done" ? PASS(t) : t[review[1]]).child(review[0]))))
-      // Merge danger lives here only, in full: red for a one-way door.
-      .when(Boolean(pr.danger), (el) => el.child(div().id(`danger-${pr.url}`).text_size(TYPE.meta).text_color(oneWay(pr.danger) ? t.blocked : t.muted)
+      // Merge danger lives here only, in full, and only for a one-way door: a two-way door is the usual case.
+      .when(Boolean(pr.danger) && oneWay(pr.danger), (el) => el.child(div().id(`danger-${pr.url}`).text_size(TYPE.meta).text_color(t.blocked)
         .child(`Merge danger: ${pr.danger}`))))
     .when(Boolean(state), (el) => el.child(pill(t, state, tone)));
 }
-
-// ---- proof ----
-
-// The colour of a claim's pill (claims.js claimPill's tone).
-const PILL_COLOR = { pass: PASS, fail: (t) => t.blocked, amber: AMBER, dim: () => "dim", muted: () => "muted" };
 
 // ---- the run's level tags ----
 
@@ -362,15 +358,16 @@ function decisionsSection(view, t, r) {
   const you = r.decided.filter((d) => d.by === "user").length, orch = r.decided.length - you;
   const counts = [orch > 0 && `${orch} by the orchestrator`, you > 0 && `${you} from you`].filter(Boolean).join(", ");
   const title = (d) => `${d.by === "user" ? "You · " : ""}${d.topic ? `${d.topic}: ${d.decision}` : d.decision}`;
-  // A narrow age column starting at edge B ("12h" plus 10 px); the new-since-last-look dot hangs in the gap before it.
-  const when = (d, isNew) => div().relative().flex_none().w(36).pr(10).text_color(t.dim).child(d.at ? ago(d.at).replace(" ago", "") : "—")
-    .when(isNew, (el) => el.child(div().absolute().left(-9).top(5).w(6).h(6).rounded(3).bg(t.accent).tooltip("New since you last looked")));
+  // A narrow age column where a claim row's ID sits (8 px in, 22 wide, then 8), so the titles start
+  // where the claims' words do; the new-since-last-look dot hangs in the gap before it.
+  const when = (d, isNew) => div().relative().flex_none().w(30).pr(8).pt(1).text_size(TYPE.meta).text_color(t.dim).child(d.at ? ago(d.at).replace(" ago", "") : "—")
+    .when(isNew, (el) => el.child(div().absolute().left(-7).top(5).w(6).h(6).rounded(3).bg(t.accent).tooltip("New since you last looked")));
   // One line each, cut to fit; a click shows its whole title and its reason under it.
   // Every row clicks, since any title can be cut, reason or not. Keyed on the line itself, not
   // its place: a new decision moves every row down one.
   const line = (d, i) => {
     const id = `${r.key}-${d.raw}`, more = view.decRows?.has(id);
-    return h_flex().id(`decl-${r.key}-${i}`).items_start().rounded(4).text_size(TYPE.body)
+    return h_flex().id(`decl-${r.key}-${i}`).items_start().pl(8).rounded(4).text_size(TYPE.body)
       .cursor_pointer().hover((st) => st.bg(t.hover)).tooltip(more ? "Show one line" : d.why ? "Show all of it and the reason" : "Show all of it")
       .on_click((_e, cx) => {
         cx.stop_propagation();
@@ -396,8 +393,7 @@ function decisionsSection(view, t, r) {
     })
     .child(titleLine(t, "Decisions", [{ text: String(r.decided.length) }, since && { text: since, color: t.accent, bold: true }, counts && { text: counts }]).flex_1())
     .child(chevron(t, open));
-  // A finished run shows the newest decisions the orchestrator made itself above the fold: the ones to audit.
-  return stack(head, open ? r.decided.map(line) : isFinished(r) ? auditDecisions(r.decided).map((d) => line(d, r.decided.indexOf(d))) : []);
+  return stack(head, open ? r.decided.map(line) : []);
 }
 
 // "Tokens": what the run has used, across its orchestrator and every agent it ran. One line:
@@ -444,14 +440,16 @@ function tokensSection(view, t, r) {
 
 // The Claims section: what the run lets you do, each claim with the evidence that shows it.
 // The verdict is the fold line ("3 of 4 proven · not yet: Drag to reorder"); folded, only the
-// claims worth a look (failed, partial, below their bar, unproven) show under it; unfolded, every
-// claim in plan order. A row is its id, its words, its evidence (thumbnails that open the viewer,
-// a ▶ clip for the system player, "4 tests ✓" with their names on hover) and its pill; clicking
-// it adds what the pill doesn't say: the result's why, where the claim comes from (AC, tasks, bar)
-// and, unless it is proven or still being proved, Accept and Ask to prove (or Unaccept). Each fact
-// once: the status is the pill's alone. The whole-branch checks are one line under the claims
-// (dim while still running). An old run (no `## Claims` in plan.md) shows just that checks line.
-// Not persisted.
+// claims worth a look (failed, partial, below their bar, unproven, unreadable) show under it;
+// unfolded, every claim in plan order, then the outdated ones folded into one dim line. A row is
+// its id, its words (a section Harbormaster can't judge adds why, dim), its evidence (thumbnails
+// that open the viewer, a ▶ clip for the system player, a "doc" chip per Doc: line, "4 tests ✓"
+// with their names on hover) and its pill; clicking it adds what the pill doesn't say: the
+// problem (amber), the result's why, each shot's caption, where the claim comes from (AC, tasks,
+// bar, kind) and its buttons: Accept and Ask to prove (or Unaccept) unless it is proven or still
+// being proved, and Outdated on any. Each fact once: the status is the pill's alone. The
+// whole-branch checks are one line under the claims (dim while still running). An old run (no
+// `## Claims` in plan.md) shows just that checks line. Not persisted.
 function claimsSection(view, t, r, stages) {
   const { md } = r.proof;
   const checks = checksLine(md);
@@ -468,7 +466,8 @@ function claimsSection(view, t, r, stages) {
   const s = claimsSummary(t, r, stages);
   const finished = isFinished(r);
   const key = `pf-${r.key}`, open = isOpen(view, key);
-  const row = (k) => {
+  const all = mediaItems(s.rows, finished); // every claim's shots, for the viewer's ‹ ›
+  const row = (k, dim = false) => {
     const id = `${r.key}-${k.id}`;
     const more = view.proofRows?.has(id);
     const p = claimPill(k, finished);
@@ -477,9 +476,18 @@ function claimsSection(view, t, r, stages) {
       // Red only when the pill doesn't already say fail.
       .text_color(failing && k.state !== "fail" ? t.blocked : t.dim).tooltip(k.tests.map((x) => `${x.ok ? "✓" : "✗"} ${x.name}`).join("\n"))
       .child(failing ? `${failing} of ${plural(k.tests.length, "test")} ✗` : `${plural(k.tests.length, "test")} ✓`);
-    const where = [k.ac && `AC ${k.ac}`, k.tasks.length > 0 && `tasks ${k.tasks.join(", ")}`, k.tier !== null && `bar T${k.tier}`].filter(Boolean).join(" · ");
+    const where = claimWhere(k);
     const actions = claimActions(k);
+    // A section Harbormaster can't judge says why after its words (claims.js whyNot). Unfolded,
+    // the result's own words (a proven claim's too), else why it is not proven.
+    const not = whyNot(k);
+    const problem = k.state === "unreadable" ? not : null;
+    const why = [k.why, problem ? null : not].find((x) => x && x !== problem) ?? null;
+    const reason = dim ? outdatedReason(k, ago) : null;
+    const caps = captionLines(k);
+    const meta = (color) => div().pl(30).text_size(TYPE.meta).text_color(color);
     return v_flex().id(`pf-${id}`).gap(4).px(8).py(5).rounded(7).bg(t.raised + "88").cursor_pointer()
+      .when(dim, (e) => e.opacity(0.6))
       .hover((st) => st.bg(t.hover)).on_click((_e, cx) => {
         cx.stop_propagation();
         view.proofRows ??= new Set();
@@ -488,23 +496,59 @@ function claimsSection(view, t, r, stages) {
       })
       .child(h_flex().gap(8).items_center()
         .child(div().flex_none().w(22).text_size(TYPE.meta).font_semibold().text_color(t.dim).child(k.id))
-        .child(div().flex_1().min_w(0).when(!more, (e) => e.truncate()).text_size(TYPE.body).text_color(t.foreground).child(k.name))
-        .when(k.files.length > 0, (e) => e.child(thumbs(view, t, r, k.id, k.files)))
+        .child(h_flex().id(`pf-words-${id}`).flex_1().min_w(0).gap(6).items_center().when(Boolean(problem), (e) => e.tooltip(problem))
+          .child(div().min_w(0).when(!more, (e) => e.truncate()).text_size(TYPE.body).text_color(dim ? t.muted : t.foreground).child(k.name))
+          .when(Boolean(problem) && !more, (e) => e.child(div().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(problem)))
+          .when(Boolean(reason) && !more, (e) => e.child(div().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(reason))))
+        .when(k.files.length > 0, (e) => e.child(thumbs(view, t, r, k.id, k.files, all)))
+        .when(k.docs.length > 0, (e) => e.children(k.docs.map((d, i) => docChip(t, `pf-doc-${id}-${i}`, d))))
         .when(Boolean(tests), (e) => e.child(tests))
         .when(k.asked && !more, (e) => e.child(div().flex_none().text_size(TYPE.meta).text_color(t.muted).child("asked…")))
-        .child(pill(t, p.text, PILL_COLOR[p.tone](t))))
+        .when(!dim, (e) => e.child(pill(t, p.text, PILL_COLOR[p.tone](t))))
+        // An outdated row's one button (Not outdated, on one you marked) stays on its line.
+        .when(dim && !more, (e) => e.children(actions.map((a) => proofAction(view, t, r, k, a)))))
       .when(more, (el) => el
-        .when(Boolean(k.why), (e) => e.child(div().pl(30).text_size(TYPE.meta).text_color(t.muted).child(k.why)))
-        .when(Boolean(where), (e) => e.child(div().pl(30).text_size(TYPE.meta).text_color(t.dim).child(where)))
-        .when(Boolean(k.accepted), (e) => e.child(div().pl(30).text_size(TYPE.meta).text_color(t.dim)
+        .when(Boolean(problem), (e) => e.child(meta(AMBER(t)).child(problem)))
+        .when(Boolean(reason), (e) => e.child(meta(t.muted).child(reason)))
+        .when(Boolean(why), (e) => e.child(meta(t.muted).child(why)))
+        .children(caps.map((c) => meta(t.dim).truncate().child(`${c.name} — ${c.caption}`)))
+        .when(Boolean(where), (e) => e.child(meta(t.dim).child(where)))
+        .when(Boolean(k.accepted), (e) => e.child(meta(t.dim)
           .child(`You accepted it as it is${k.accepted.at ? ` ${ago(Date.parse(k.accepted.at))}` : ""}`)))
         .when(actions.length > 0, (e) => e.child(h_flex().gap(6).pl(30).pt(2).items_center().children(actions.map((a) => proofAction(view, t, r, k, a))))));
   };
-  const shown = open ? s.rows : s.rows.filter(worthALook);
-  return stack(foldLine(view, t, key, `${s.tip ? `${s.tip}\n` : ""}${open ? "Show only the claims worth a look" : `Show every claim (${s.rows.length})`}`, s.parts,
+  const live = s.rows.filter((k) => k.state !== "outdated");
+  // "View all": every claim with its shots at a readable size, in an overlay (gallery.js).
+  const viewAll = div().id(`pf-gallery-${r.key}`).flex_none().ml(4).px(6).rounded(4).bg(t.raised).text_color(t.muted).cursor_pointer()
+    .hover((st) => st.text_color(t.foreground)).tooltip("Every claim with its shots, docs and tests")
+    .on_click((_e, cx) => { cx.stop_propagation(); openGallery(r, s.rows, s.parts, finished, runName(r.branch, r.topic).title); }).child("View all");
+  // Folded, the header line is all of it: how many are proven and how many commits no review saw.
+  return stack(foldLine(view, t, key, `${s.tip ? `${s.tip}\n` : ""}${open ? "Fold the claims" : `Show every claim (${live.length})`}`, [...claimsHead(s.parts, rev), { el: viewAll }],
     // Unfolding the Claims section is reading it.
     () => markProofRead(r), "Claims"),
-  [...shown.map(row), checksRow, reviewRow, open && md ? h_flex().pt(2).child(pathLink(t, r, `pf-md-${r.key}`, "proof.md", "proof.md")) : null]);
+  open ? [...live.map((k) => row(k)), ...outdatedRows(view, t, r, s.rows, (k) => row(k, true)), checksRow, reviewRow, md ? h_flex().pt(2).child(pathLink(t, r, `pf-md-${r.key}`, "proof.md", "proof.md")) : null] : []);
+}
+
+// A Doc: line as a small chip after the thumbnails: the reference and its caption on hover. A
+// reference is a repo path or a diff, not a run file, so it doesn't open.
+const docChip = (t, id, d) => div().id(id).flex_none().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.muted)
+  .tooltip(d.caption ? `${d.ref}\n${d.caption}` : d.ref).child("doc");
+
+// The outdated claims, folded into one dim line under the others ("▸ 2 outdated · C3 Level
+// walk-up, C9 Old sort"); unfolded (per run, not remembered), each dimmed with why it is outdated
+// and, for one you marked, Not outdated. Nothing with none.
+function outdatedRows(view, t, r, rows, row) {
+  const o = outdatedLine(rows);
+  if (!o) return [];
+  const key = `pfo-${r.key}`, open = isOpen(view, key);
+  const line = h_flex().id(`fold-${key}`).gap(6).items_center().min_w(0).px(8).rounded(4).cursor_pointer()
+    .text_size(TYPE.meta).text_color(t.dim).hover((st) => st.bg(t.hover))
+    .tooltip(`${open ? "Hide" : "Show"} the claims no longer to prove: they are out of the counts and the verdict`)
+    .on_click((_e, cx) => { cx.stop_propagation(); view.folds ??= new Map(); view.folds.set(key, !open); cx.notify(); })
+    .child(div().flex_none().w(10).child(open ? "▾" : "▸"))
+    .child(div().flex_none().child(o.text))
+    .when(!open, (el) => el.child(div().flex_none().child("·")).child(div().flex_1().min_w(0).truncate().child(o.names)));
+  return [line, ...(open ? o.rows.map(row) : [])];
 }
 
 // A claim row's button: Accept (Harbormaster records it in proof-accepted.json itself, so it works
@@ -515,7 +559,10 @@ const PROOF_ACTION = {
   accept: { label: "Accept", tip: "Accept this claim as it is: it stops needing a look, until its result changes" },
   unaccept: { label: "Unaccept", tip: "Take the acceptance back: it needs a look again" },
   ask: { label: "Ask to prove", tip: "Ask the orchestrator to prove this claim to its bar (a message in its inbox)" },
+  outdate: { label: "Outdated", tip: "This claim no longer applies (a revision changed it): it leaves the counts and the verdict; undo with Not outdated" },
+  unoutdate: { label: "Not outdated", tip: "Take Outdated back: the claim counts again and is proved as before" },
 };
+const PROOF_WRITE = { accept: acceptProof, unaccept: unacceptProof, outdate: outdateClaim, unoutdate: unoutdateClaim };
 
 // `button` draws it (actionButton's arguments): the sidebar's box passes a quieter one.
 export function proofAction(view, t, r, k, a, button = actionButton) {
@@ -530,8 +577,7 @@ export function proofAction(view, t, r, k, a, button = actionButton) {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        if (a === "accept") await acceptProof(r, k);
-        else await unacceptProof(r, k);
+        await PROOF_WRITE[a](r, k);
       } catch (e) {
         said.delete(key);
         view.actionError = `${r.branch}: ${e?.message ?? e}`;

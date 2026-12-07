@@ -89,7 +89,7 @@ test("proof: asked at the click for 15 s while the result line is the same, then
   const t0 = Date.now();
   clickOnly(r, "proof", { row: k }, [{ key: k.id, item: k }]);
   assert.equal(withAsked(rowsOf(r), r, t0 + 1000)[0].asked, true);
-  assert.deepEqual(claimActions(withAsked(rowsOf(r), r, t0 + 1000)[0]), ["accept", "asked"]);
+  assert.deepEqual(claimActions(withAsked(rowsOf(r), r, t0 + 1000)[0]), ["accept", "asked", "outdate"]);
   // After 15 s, or once the result line moved, the mark no longer holds.
   assert.equal(withAsked(rowsOf(r), r, t0 + 16000)[0].asked, false);
   const moved = run("p", { proof: proof({ md: parseProofMd("## C1 x\nResult: fail — more\n") }) });
@@ -106,7 +106,7 @@ test("proof: Accept and Unaccept still show at once through said, and an accepte
   const said = new Map([[`${r.key}:C1`, { kind: "accept", line: claimResultLine(k), at: 1000 }]]);
   const [acc] = withAsked(withSaid(rowsOf(r), said, r.key, r.proof, 2000), r, 2000);
   assert.equal(acc.state, "accepted");
-  assert.deepEqual(claimActions(acc), ["unaccept"]);
+  assert.deepEqual(claimActions(acc), ["unaccept", "outdate"]);
   markAsked(r, "proof", "C1", k, 1500);
   assert.equal(withAsked(withSaid(rowsOf(r), new Map(), r.key, r.proof, 2000), r, 2000)[0].asked, true);
   // An accepted row stays accepted whatever the mark says.

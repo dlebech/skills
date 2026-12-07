@@ -21,6 +21,7 @@ function el() {
 }
 export const div = el, v_flex = el, h_flex = el, svg = el, image = el;
 // A HoverCard records its id as `hoverCard`, so a test can count them.
+export const ScrollHandle = { new: () => ({ scroll_to_item() {}, release() { return true; } }) };
 export const View = class {}, HoverCard = { new: (id) => { const e = el(); e.hoverCard = id; return e; } };
 export const Input = { new: () => el() }, Textarea = { new: () => el() };
 

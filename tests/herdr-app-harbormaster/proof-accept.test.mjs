@@ -6,14 +6,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, renameSync, rmSync, appendFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, renameSync, rmSync, appendFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withRoot } from "./root.mjs";
-import { acceptedFile, withAcceptance } from "../../herdr-app/mods/harbormaster/proof.js";
-import { claimRows, claimsVerdict } from "../../herdr-app/mods/harbormaster/claims.js";
-import { loadRuns, acceptProof, unacceptProof, WRITE_ACCEPTED } from "../../herdr-app/mods/harbormaster/data.js";
+import { claimFile, withEntry } from "../../herdr-app/mods/harbormaster/proof.js";
+import { claimRows, claimsVerdict, claimActions } from "../../herdr-app/mods/harbormaster/claims.js";
+import { loadRuns, acceptProof, unacceptProof, outdateClaim, unoutdateClaim, WRITE_CLAIM_FILE } from "../../herdr-app/mods/harbormaster/data.js";
 import { send, legacyOutcome } from "../../herdr-app/mods/harbormaster/inbox.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,18 +33,18 @@ Shot: shared/proof/c2.png
 const SHOTS = ["c1.png", "c2.png"];
 
 test("proof-accepted.json: other entries and fields are kept, a file that is not an object is refused", () => {
-  const file = acceptedFile('{"t1": {"at": "a", "result": "fail — x", "note": "mine"}, "zz": 3}');
-  const out = JSON.parse(withAcceptance(file, "t1", { at: "b", result: "fail — y" }));
+  const file = claimFile('{"t1": {"at": "a", "result": "fail — x", "note": "mine"}, "zz": 3}');
+  const out = JSON.parse(withEntry(file, "t1", { at: "b", result: "fail — y" }));
   assert.deepEqual(out, { t1: { at: "b", result: "fail — y", note: "mine" }, zz: 3 });
-  assert.deepEqual(acceptedFile(""), {});
-  assert.deepEqual(acceptedFile(" \n"), {});
-  assert.throws(() => acceptedFile("[1]"));
-  assert.throws(() => acceptedFile("{broken"));
+  assert.deepEqual(claimFile(""), {});
+  assert.deepEqual(claimFile(" \n"), {});
+  assert.throws(() => claimFile("[1]"));
+  assert.throws(() => claimFile("{broken"));
 });
 
 test("the write is refused under another writer's lock, or when the file changed since it was read", () => {
   const dir = mkdtempSync(join(tmpdir(), "hm-acc-"));
-  const w = (was, text) => spawnSync("sh", ["-c", WRITE_ACCEPTED, "sh", dir, was, text], { encoding: "utf8" }).status;
+  const w = (was, text) => spawnSync("sh", ["-c", WRITE_CLAIM_FILE, "sh", dir, was, text, "proof-accepted.json"], { encoding: "utf8" }).status;
   try {
     assert.equal(w("", "{\"a\":1}\n"), 0);
     assert.equal(readFileSync(join(dir, "proof-accepted.json"), "utf8"), "{\"a\":1}\n");
@@ -158,3 +158,50 @@ test("Accept, Unaccept and Ask to prove write the run's files, and the next read
   }
 });
 
+
+test("Outdated and its undo write proof-outdated.json under the same lock, and the next read shows them", async () => {
+  const root = mkdtempSync(join(tmpdir(), "hm-outdate-"));
+  const keep = process.env.HM_KEEP_FILES;
+  const log = (title, text) => keep && appendFileSync(keep, `==> ${title}\n${text}${text.endsWith("\n") ? "" : "\n"}\n`);
+  try {
+    withRoot(root);
+    const dir = join(root, "skills", "feat-y");
+    mkdirSync(join(dir, "shared", "proof"), { recursive: true });
+    writeFileSync(join(dir, "orchestrator.json"), JSON.stringify({ branch: "feat-y", terminal: "t98", folder: "skills" }));
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ status: "running", autonomy: "L1", type: "feat" }));
+    writeFileSync(join(dir, "plan.md"), "Status: running\nPrefix: fy\nProof tier: T2\n\n### t1 one — merged\n### t2 two — merged\n\n## Claims\n- C1 One works — AC 1 — tasks t1\n- C2 The hover card shows — AC 2 — tasks t2\n");
+    writeFileSync(join(dir, "proof.md"), MD);
+    for (const f of SHOTS) writeFileSync(join(dir, "shared", "proof", f), "x");
+    const rowsOf = (run) => claimRows(run.proof, run);
+    let r = await read(dir);
+    let k = rowsOf(r)[1];
+    assert.equal(k.state, "partial");
+    assert.ok(claimActions(k).includes("outdate"));
+
+    await outdateClaim(r, k);
+    const file = readFileSync(join(dir, "proof-outdated.json"), "utf8");
+    log("proof-outdated.json after Outdated on C2", file);
+    assert.match(JSON.parse(file).C2.at, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith("proof-outdated.json.")), [], "no lock or temp file left");
+    assert.equal(existsSync(join(dir, "proof-accepted.json")), false, "the acceptances are not touched");
+    r = await read(dir);
+    k = rowsOf(r)[1];
+    assert.deepEqual([k.state, k.outdated.by], ["outdated", "user"]);
+    assert.deepEqual(claimActions(k), ["unoutdate"]);
+    assert.equal(claimsVerdict(rowsOf(r), { md: r.proof.md }).text, "1 of 1 proven · 1 outdated");
+
+    // A file someone broke by hand is not overwritten; nor is it while another writer holds the lock.
+    writeFileSync(join(dir, "proof-outdated.json"), "[1]");
+    await assert.rejects(unoutdateClaim(r, k), /proof-outdated.json is not a JSON object/);
+    writeFileSync(join(dir, "proof-outdated.json"), file);
+    assert.equal(spawnSync("sh", ["-c", WRITE_CLAIM_FILE, "sh", dir, "{}", "{}\n", "proof-outdated.json"]).status, 3, "the file changed since it was read");
+
+    await unoutdateClaim(r, k);
+    log("proof-outdated.json after Not outdated on C2", readFileSync(join(dir, "proof-outdated.json"), "utf8"));
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "proof-outdated.json"), "utf8")), {});
+    r = await read(dir);
+    assert.equal(rowsOf(r)[1].state, "partial");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

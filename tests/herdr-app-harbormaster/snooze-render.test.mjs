@@ -36,7 +36,7 @@ const snoozeAll = (n) => { const m = {}; for (const p of prs.slice(0, n)) m[p.ur
 test("the count is the unsnoozed rows, and a dim snoozed line says how many are hidden", () => {
   setShared(SNOOZE_KEY, snoozeAll(1));
   const d = draw();
-  assert.match(text(find(d, "crew-group-next")), /Next for you · 2/);
+  assert.match(text(find(d, "crew-group-next")), /NEXT FOR YOU2/);
   assert.match(text(find(d, "crew-next-snoozed-toggle")), /snoozed · 1/);
   assert.equal(find(d, "crew-next-z0"), null); // folded
   view.folds.set("crew-next-snoozed", true);
@@ -62,11 +62,11 @@ test("Later opens the three choices, × closes it, a choice snoozes, Wake brings
   find(draw(), "crew-next-0-later-1h").click({}, cx);
   assert.ok(shared(SNOOZE_KEY)[prs[0].url].until > Date.now());
   const d = draw();
-  assert.match(text(find(d, "crew-group-next")), /Next for you · 2/);
+  assert.match(text(find(d, "crew-group-next")), /NEXT FOR YOU2/);
   view.folds.set("crew-next-snoozed", true);
   find(draw(), "crew-next-z0-wake").click({}, cx);
   assert.equal(shared(SNOOZE_KEY)[prs[0].url]?.off ?? true, true, "woken: no entry, or a tombstone");
-  assert.match(text(find(draw(), "crew-group-next")), /Next for you · 3/);
+  assert.match(text(find(draw(), "crew-group-next")), /NEXT FOR YOU3/);
 });
 
 test("everything snoozed while GitHub can't be reached still shows the snoozed line, with the error", async () => {
@@ -74,6 +74,6 @@ test("everything snoozed while GitHub can't be reached still shows the snoozed l
   await refreshMine(true);
   setShared(SNOOZE_KEY, snoozeAll(3));
   const d = draw();
-  assert.match(text(find(d, "crew-group-next")), /Next for you · \?.*can't reach GitHub/);
+  assert.match(text(find(d, "crew-group-next")), /NEXT FOR YOU\?.*can't reach GitHub/);
   assert.match(text(find(d, "crew-next-snoozed-toggle")), /snoozed · 3/);
 });

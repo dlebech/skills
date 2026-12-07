@@ -4,6 +4,7 @@
 //   "run"             one run's card (props().dir and .terminal name it), pinned beside its orchestrator
 //   "crew"            the sidebar: header, Needs-you box, Next for you, runs as one-line rows, agents adrift
 //   "viewer"          a proof screenshot, opened as an overlay by a click on a thumbnail (viewer.js)
+//   "gallery"         every claim of a run with its shots, docs and tests, an overlay (gallery.js)
 //   "harbor"          the harbormaster-sea view; "harbor-rail" its status line
 //   "newrun"          the + New run dialog (newrun.js), an overlay
 //   "stats"           where the time goes, tokens, CPU and memory: per run, task and agent, live, and past runs
@@ -29,7 +30,8 @@ import { runFacts } from "./needbox.js";
 import { mergePath } from "./mergepath.js";
 import { sceneFacts, exportFacts } from "./sceneexport.js";
 import { crew } from "./crew.js";
-import { viewer, startCopies } from "./viewer.js";
+import { viewer, startCopies, initOverlayKeys } from "./viewer.js";
+import { gallery, initGallery, viewerOpened } from "./gallery.js";
 import { harbor, rail } from "./harbor.js";
 import { statsView } from "./stats.js";
 import { weekReads } from "./bridgeweek.js";
@@ -174,6 +176,9 @@ export default class Harbormaster extends View {
     this.reply = InputState.new({ placeholder: "Your answer…" });
     this.reply.on("submit", (_e, cx) => submitReply(this, cx));
     if (role === "newrun") { initNewRun(this, cx); return; }
+    // The viewer and the gallery take the keyboard (← →) as they open.
+    if (role === "viewer") { initOverlayKeys(this, cx); viewerOpened(props(), this.keys); return; }
+    if (role === "gallery") { initGallery(this, cx); return; }
     if (!DATA_ROLES.has(role)) return;
     // The popup's own copy doesn't listen: a command that closed or replaced the popup would end it.
     if (!checking() && role !== "harbor" && !((role === "run" || role === "stats" || role === "cards" || role === "crew") && props()?.overlay)) cx.spawn((cx) => listenCounted(this, cx));
@@ -318,6 +323,7 @@ export default class Harbormaster extends View {
       case "crew": return crew(this, t);
       case "run": return runPane(this, t, p);
       case "viewer": return viewer(this, t, p);
+      case "gallery": return gallery(this, t, p);
       case "harbor": return harbor(this, t);
       case "harbor-rail": return rail(this, t);
       case "stats": return statsView(this, t);

@@ -6,16 +6,20 @@
 // skills/herdr-app-orchestrator/references/run-files.md.
 
 import { isImage, isVideo } from "./media.js";
-import { gatheringStage, emptyClaim } from "./proof.js";
+import { gatheringStage, emptyClaim, sectionProblem } from "./proof.js";
 import { taskStage } from "./tasks.js";
 import { asked } from "./inbox.js";
 
 // ---- plan.md ----
 
-// plan.md's `## Claims` → [{id, text, ac, tasks, bar}], [] for a plan without it (an old run).
-// One claim per line, its parts apart by " — ": "C1 Drag a card to reorder — AC 3 — tasks t1, t3 — bar T3".
-// AC, tasks and bar may come in any order or not at all (bar null: the run's tier); any other
-// part is the claim's own words, so "Save — then reload — AC 2" keeps "Save — then reload".
+// plan.md's `## Claims` → [{id, text, ac, tasks, bar, kind, outdated}], [] for a plan without it (an
+// old run). One claim per line, its parts apart by " — ": "C1 Drag a card to reorder — AC 3 —
+// tasks t1, t3 — bar T3 — kind ui". AC, tasks, bar, kind and outdated may come in any order or not
+// at all (bar null: the run's tier; kind null: ui rules by the bar alone, as before kinds). `kind
+// ui|logic|docs|flow` picks the evidence the claim needs (claimNeeds); `outdated` or `outdated:
+// <why>` retires it ({why}, else null). Any other part is the claim's own words, so "Save — then
+// reload — AC 2" keeps "Save — then reload"; a tag must be the whole part, so "Outdated rows fold"
+// stays words.
 export function parsePlanClaims(plan) {
   const out = [];
   let inside = false;
@@ -24,12 +28,14 @@ export function parsePlanClaims(plan) {
     if (!inside) continue;
     const m = /^\s*(?:[-*]|\d+\.)?\s*[*_`]*(C\d+)[*_`]*[.:)]?\s+(.+)$/.exec(line);
     if (!m) continue;
-    const claim = { id: m[1], text: "", ac: null, tasks: [], bar: null };
+    const claim = { id: m[1], text: "", ac: null, tasks: [], bar: null, kind: null, outdated: null };
     const words = [];
     for (const part of m[2].split(/\s+[—–]\s+/)) {
       const p = part.trim();
       let x;
-      if ((x = /^AC\s*(\d[\w.,\s]*)$/i.exec(p))) claim.ac = x[1].trim();
+      if ((x = /^kind:?\s*(ui|logic|docs|flow)$/i.exec(p))) claim.kind = x[1].toLowerCase();
+      else if ((x = /^outdated(?:\s*:\s*(.*))?$/i.exec(p))) claim.outdated = { why: (x[1] ?? "").trim() };
+      else if ((x = /^AC\s*(\d[\w.,\s]*)$/i.exec(p))) claim.ac = x[1].trim();
       else if ((x = /^tasks?:?\s+(.+)$/i.exec(p))) claim.tasks = x[1].split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
       else if ((x = /^bar:?\s*T([0-3])$/i.exec(p))) claim.bar = Number(x[1]);
       else words.push(p);
@@ -51,13 +57,31 @@ export function barOf(claimBar, runTier) {
   return Math.max(claimBar ?? 0, runTier ?? 0);
 }
 
+// What a passing claim of `kind` at bar `tier` still lacks, given its evidence ({tests, docs,
+// clips: the video clips, media: shots and clips that show}): {needs (the evidence it asks for, in
+// words), missing (true when its pass is below that)}. The kind picks the evidence, the tier its
+// strength: ui (and no kind, as before kinds) by the bar, BAR_NEEDS: a screenshot at T2, a clip at
+// T3; logic named tests at T1 and up, never a screenshot; docs a Doc: line and flow a clip at any tier.
+export function claimNeeds(kind, tier, { tests = [], docs = [], clips = [], media = [] } = {}) {
+  if (kind === "logic") return { needs: "tests", missing: (tier ?? 0) >= 1 && tests.length === 0 };
+  if (kind === "docs") return { needs: "a doc reference", missing: docs.length === 0 };
+  if (kind === "flow") return { needs: "a clip", missing: clips.length === 0 };
+  return { needs: BAR_NEEDS[tier] ?? null, missing: tier === 3 ? clips.length === 0 : tier === 2 ? media.length === 0 : false };
+}
+
 // The run's claims as rows, every view's one reading. `proof` is run.proof ({claims from
 // parsePlanClaims, md, files, accepted, asks, tier}); `run` gives its tasks. `stages`: each of
 // run.tasks' stage name in plan.md's order, when the caller knows better (live agents); else
 // each task's own state words (tasks.js taskStage). `finished`: the run is finished or put away. A row:
-//   id, name (the claim's words), ac, tasks, tier (its bar, barOf)
+//   id, name (the claim's words), ac, tasks, tier (its bar, barOf), kind (plan.md's, or null)
 //   result, why, shots, tests, clips, files (shots and clips that exist, for the thumbnails)
-//   missing   below its bar: a pass without the screenshot (T2) or clip (T3) it asks for
+//   captions  {path: caption} of its shots and clips; docs [{ref, caption}], its Doc: lines
+//   needs     the evidence its kind and bar ask for, in words ("a screenshot", "tests", "a doc
+//             reference", "a clip"; null when nothing names a bar); claimNeeds
+//   missing   below its bar: a pass without what `needs` names
+//   problem   why its section can't be judged ("2 shots, no Result: line"; proof.js sectionProblem), or null
+//   outdated  {by: "plan" | "user", why, at}: retired on its plan.md line, or by the user's Outdated
+//             (proof-outdated.json); it is left out of the counts and the verdict
 //   accepted  the user's acceptance (proof-accepted.json, by claim id) while its result line holds
 //   asked     an Ask to prove waits for this result line
 //   pending   still being proved: proof.md says pending, or its tasks are under way and nothing failed
@@ -85,34 +109,47 @@ export function claimRows(proof, run = {}, stages = null, finished = false) {
     const tier = barOf(c.bar, proof?.tier?.tier ?? null);
     const shots = e.shots.filter(there), clips = e.clips.filter(there);
     const media = [...shots, ...clips].filter((f) => isImage(f) || isVideo(f));
-    const missing = e.result === "pass" && (tier === 3 ? !clips.some(isVideo) : tier === 2 ? media.length === 0 : false);
+    const docs = e.docs ?? [];
+    const { needs, missing } = claimNeeds(c.kind ?? null, tier, { tests: e.tests, docs, clips: clips.filter(isVideo), media });
+    const problem = sectionProblem(e);
     const k = {
-      id: c.id, name: c.text, ac: c.ac, tasks: c.tasks, tier, claim: true,
-      result: e.result, why: e.result ? e.why : e.unreadable ? `Result: ${e.unreadable}` : e.why,
-      unreadable: e.result ? null : e.unreadable ?? null, shots, tests: e.tests, clips, files: media, missing,
+      id: c.id, name: c.text, ac: c.ac, tasks: c.tasks, tier, kind: c.kind ?? null, claim: true,
+      result: e.result, why: e.result ? e.why : e.unreadable ? `Result: ${e.unreadable}` : problem ?? e.why,
+      unreadable: e.result ? null : e.unreadable ?? null, problem, shots, tests: e.tests, clips, files: media,
+      captions: e.captions ?? {}, docs, needs, missing: e.result === "pass" && missing,
+      outdated: outdatedOf(c, proof?.outdated?.[c.id]),
     };
     const line = claimResultLine(k);
     const a = proof?.accepted?.[k.id];
     const pass = isProven(k);
     k.accepted = !pass && a && a.result === line ? a : null;
     k.asked = !pass && !k.accepted && proof?.asks?.get?.(k.id) === line;
+    // A section still being gathered (shots in, no Result: line yet) is pending; its problem
+    // shows once its tasks are done. Only a Result: line Harbormaster can't read stops it.
     k.pending = !pass && !k.accepted && !finished && !k.unreadable && (k.result === "pending" || (gatheringOf(c) && k.result !== "fail"));
     k.state = stateOf(k);
     return k;
   });
 }
 
-// A row's one state: "proven" | "accepted" | "pending" | "fail" | "below" (a pass under its bar) |
-// "partial" | "unreadable" (proof.md has a Result: line whose first word Harbormaster doesn't
-// know, so it shows the line rather than "not proven") | "unproven" (nothing proves it, and nobody
-// is proving it).
+// A claim's outdated mark: plan.md's (the orchestrator retired it) wins over the user's.
+function outdatedOf(c, user) {
+  if (c.outdated) return { by: "plan", why: c.outdated.why ?? "", at: null };
+  return user ? { by: "user", why: user.why ?? "", at: user.at ?? null } : null;
+}
+
+// A row's one state: "outdated" (no longer to be proved) | "proven" | "accepted" | "pending" |
+// "fail" | "below" (a pass under its bar) | "partial" | "unreadable" (its section has evidence or
+// text but no Result: line Harbormaster can read, so it says why (`problem`) rather than "not
+// proven") | "unproven" (nothing proves it, and nobody is proving it).
 export function stateOf(k) {
+  if (k.outdated) return "outdated";
   if (isProven(k)) return "proven";
   if (k.accepted) return "accepted";
   if (k.pending) return "pending";
   if (k.result === "fail") return "fail";
   if (k.missing) return "below";
-  if (k.unreadable) return "unreadable";
+  if (k.unreadable || k.problem) return "unreadable";
   return k.result === "partial" ? "partial" : "unproven";
 }
 
@@ -122,36 +159,87 @@ export const isProven = (k) => k.result === "pass" && !k.missing;
 // The result as one line, the way an acceptance or an ask records it: "pass — 4 tests
 // (needs a screenshot)", "partial — the drop is not shown", "not proven yet".
 export function claimResultLine(k) {
-  if (!k.result) return k.unreadable ? `unreadable — ${k.unreadable}` : "not proven yet";
-  return `${k.result}${k.why ? ` — ${k.why}` : ""}${k.missing ? ` (needs ${BAR_NEEDS[k.tier]})` : ""}`;
+  if (!k.result) return k.unreadable ? `unreadable — ${k.unreadable}` : k.problem ? `unreadable — ${k.problem}` : "not proven yet";
+  return `${k.result}${k.why ? ` — ${k.why}` : ""}${k.missing ? ` (needs ${needsOf(k)})` : ""}`;
 }
 
+// A row's needs text ("a screenshot", "tests"); rows made before kinds (tests, other callers)
+// have only their tier. Undefined when nothing names a bar.
+export const needsOf = (k) => k.needs ?? BAR_NEEDS[k.tier];
+
 // A row's status word and tone, for its pill: tone "pass" | "fail" | "amber" | "muted" | "dim".
-// Below its bar reads "needs a screenshot" / "needs a clip"; still under way "not proven yet".
+// Below its bar reads "needs a screenshot" / "needs a clip" / "needs a doc reference"; still under
+// way "not proven yet".
 export function claimPill(k, finished = false) {
   switch (k.state) {
+    case "outdated": return { text: "outdated", tone: "dim" };
     case "proven": return { text: "proven", tone: "pass" };
     case "accepted": return { text: "accepted", tone: "muted" };
     case "pending": return { text: "not proven yet", tone: "dim" };
     case "fail": return { text: "fail", tone: "fail" };
-    case "below": return { text: `needs ${BAR_NEEDS[k.tier]}`, tone: "amber" };
+    case "below": return { text: `needs ${needsOf(k)}`, tone: "amber" };
     case "partial": return { text: "partial", tone: "amber" };
     case "unreadable": return { text: "can't read result", tone: "amber" };
     default: return { text: finished ? "not proven" : "not proven yet", tone: "amber" };
   }
 }
 
+// Why a claim is not proven, in one line, or null: what Harbormaster can't read in its section
+// ("2 shots, no Result: line"), what a pass below its bar lacks ("needs a screenshot"), else its
+// result's own words, else what would prove it. Still being proved: only a `Result: pending`
+// line's words. Proven, accepted and outdated rows have none (outdatedReason says why one is
+// outdated). The run pane, the Crew box and the gallery all say this.
+export function whyNot(k) {
+  if (["proven", "accepted", "outdated"].includes(k.state)) return null;
+  if (k.state === "unreadable") return k.problem ?? (k.why || null);
+  if (k.state === "pending") return (k.result === "pending" && k.why) || null;
+  const needs = needsOf(k) ? `needs ${needsOf(k)}` : null;
+  if (k.state === "below") return needs;
+  return (k.result && k.why) || needs;
+}
+
 // Whether a claim wants a look before a merge: not proven and not being proved (failed, partial,
-// below its bar, a result line it can't read, or nothing proves it once its tasks are done). An
-// accepted one doesn't.
+// below its bar, a section it can't read, or nothing proves it once its tasks are done). An
+// accepted or outdated one doesn't.
 export const worthALook = (k) => ["fail", "partial", "below", "unreadable", "unproven"].includes(k.state);
 
+// The outdated claims as the one dim line under the others: {count, text: "2 outdated",
+// names: "C3 Level walk-up, C9 Old sort", rows}; null with none.
+export function outdatedLine(rows) {
+  const out = rows.filter((k) => k.state === "outdated");
+  if (!out.length) return null;
+  return { count: out.length, text: `${out.length} outdated`, names: out.map((k) => `${k.id} ${k.name}`).join(", "), rows: out };
+}
+
+// Why a row is outdated, in words: "outdated: replaced by C10" (its plan.md line), "outdated in
+// the plan" (no reason given), "you marked it outdated 3m ago". `agoOf` turns a time in ms into "3m ago".
+export function outdatedReason(k, agoOf = null) {
+  const o = k.outdated;
+  if (!o) return null;
+  if (o.by === "plan") return o.why ? `outdated: ${o.why}` : "outdated in the plan";
+  const at = o.at ? Date.parse(o.at) : NaN;
+  return `you marked it outdated${agoOf && !Number.isNaN(at) ? ` ${agoOf(at)}` : ""}${o.why ? `: ${o.why}` : ""}`;
+}
+
+// A row's shots and clips with a caption, one line each: [{name (the file name), caption}].
+export function captionLines(k) {
+  const caps = k.captions ?? {};
+  return [...(k.shots ?? []), ...(k.clips ?? [])].filter((f) => caps[f]).map((f) => ({ name: f.split("/").pop(), caption: caps[f] }));
+}
+
+// Where a claim comes from, for its unfolded row: "AC 3 · tasks t1, t3 · bar T3 · kind ui".
+export const claimWhere = (k) => [k.ac && `AC ${k.ac}`, k.tasks?.length > 0 && `tasks ${k.tasks.join(", ")}`,
+  k.tier !== null && k.tier !== undefined && `bar T${k.tier}`, k.kind && `kind ${k.kind}`].filter(Boolean).join(" · ");
+
 // The user's say on a row: Accept or Ask to prove, unless it is proven or still being proved;
-// Unaccept once accepted. "asked" while an ask waits.
+// Unaccept once accepted. "asked" while an ask waits. Outdated on every row not outdated (a
+// revision can make a proven claim moot too), and its undo, "unoutdate", on one the user marked;
+// one outdated on its plan.md line has none, as the orchestrator owns it.
 export function claimActions(k) {
-  if (k.state === "proven" || k.state === "pending") return [];
-  if (k.state === "accepted") return ["unaccept"];
-  return ["accept", k.asked ? "asked" : "ask"];
+  if (k.state === "outdated") return k.outdated?.by === "user" ? ["unoutdate"] : [];
+  if (k.state === "proven" || k.state === "pending") return ["outdate"];
+  if (k.state === "accepted") return ["unaccept", "outdate"];
+  return ["accept", k.asked ? "asked" : "ask", "outdate"];
 }
 
 // The Ask to prove message lives in inbox.js; re-exported so imports keep working.
@@ -159,18 +247,27 @@ export { claimProveRequest } from "./inbox.js";
 
 // ---- clicks the files don't show yet ----
 
-// The user's Accept or Unaccept shows at once, before the next read of the run's files: `said`
-// maps "<run key>:<claim id>" → {kind: "accept" | "unaccept", line, at}. (An Ask to prove is an
-// inbox message: inbox.js keeps its asked state, and withAsked puts it on the rows.)
-// Each entry goes once the files show it, once the claim's result line changed, or after
-// `keepMs`. Changes `rows` in place (and drops spent entries from `said`); returns them.
+// The user's Accept, Unaccept, Outdated or its undo shows at once, before the next read of the
+// run's files: `said` maps "<run key>:<claim id>" → {kind: "accept" | "unaccept" | "outdate" |
+// "unoutdate", line, at}. (An Ask to prove is an inbox message: inbox.js keeps its asked state,
+// and withAsked puts it on the rows.) Each entry goes once the files show it, once the claim's
+// result line changed, or after `keepMs`. Changes `rows` in place (and drops spent entries from
+// `said`); returns them.
+const SHOWN = {
+  accept: (p, id, s) => p?.accepted?.[id]?.result === s.line,
+  unaccept: (p, id) => !p?.accepted?.[id],
+  outdate: (p, id) => Boolean(p?.outdated?.[id]),
+  unoutdate: (p, id) => !p?.outdated?.[id],
+};
 export function withSaid(rows, said, runKey, proof, now = Date.now(), keepMs = 15000) {
   for (const k of rows) {
     const key = `${runKey}:${k.id}`, s = said?.get(key);
     if (!s) continue;
-    const shown = s.kind === "accept" ? proof?.accepted?.[k.id]?.result === s.line : !proof?.accepted?.[k.id];
+    const shown = (SHOWN[s.kind] ?? SHOWN.unaccept)(proof, k.id, s);
     if (shown || now - s.at > keepMs || claimResultLine(k) !== s.line) { said.delete(key); continue; }
     if (s.kind === "accept") { k.accepted = { at: new Date(s.at).toISOString(), result: s.line }; k.asked = false; }
+    else if (s.kind === "outdate") { if (!k.outdated) k.outdated = { by: "user", why: "", at: new Date(s.at).toISOString() }; }
+    else if (s.kind === "unoutdate") { if (k.outdated?.by === "user") k.outdated = null; }
     else k.accepted = null;
     k.state = stateOf(k);
   }
@@ -181,7 +278,7 @@ export function withSaid(rows, said, runKey, proof, now = Date.now(), keepMs = 1
 // clicked under 15 s ago with the result line unchanged). Changes `rows` in place; returns them.
 export function withAsked(rows, run, now = Date.now()) {
   for (const k of rows) {
-    if (k.asked || k.accepted || isProven(k) || !asked(run, "proof", k.id, k, { now })) continue;
+    if (k.asked || k.accepted || k.outdated || isProven(k) || !asked(run, "proof", k.id, k, { now })) continue;
     k.asked = true;
     k.state = stateOf(k);
   }
@@ -190,13 +287,15 @@ export function withAsked(rows, run, now = Date.now()) {
 
 // ---- counting ----
 
-// {total, proven, accepted, pending, fail, look, first}: `look` the claims worth a look, `first`
-// the one the verdict names: the first failed claim, else the first worth a look, else the first
-// still being proved, in plan order.
-export function claimCounts(rows) {
+// {total, proven, accepted, pending, fail, look, outdated, first}: `look` the claims worth a look,
+// `first` the one the verdict names: the first failed claim, else the first worth a look, else the
+// first still being proved, in plan order. Outdated claims count only as `outdated`: `total` is
+// the claims still to prove.
+export function claimCounts(all) {
+  const rows = all.filter((k) => k.state !== "outdated");
   const n = (s) => rows.filter((k) => k.state === s).length;
   return {
-    total: rows.length, proven: n("proven"), accepted: n("accepted"), pending: n("pending"), fail: n("fail"),
+    total: rows.length, outdated: all.length - rows.length, proven: n("proven"), accepted: n("accepted"), pending: n("pending"), fail: n("fail"),
     look: rows.filter(worthALook).length,
     first: rows.find((k) => k.state === "fail") ?? rows.find(worthALook) ?? rows.find((k) => k.state === "pending") ?? null,
   };
@@ -296,6 +395,7 @@ export function claimsVerdict(rows, { tier = null, md = null, reviewed = null } 
   const parts = [
     { text: `${c.proven} of ${c.total} proven`, tone: rest === 0 ? "pass" : null, bold: true },
     c.accepted > 0 && { text: `${c.accepted} accepted`, tone: "muted" },
+    c.outdated > 0 && { text: `${c.outdated} outdated`, tone: "dim" },
     c.first && { text: `not yet: ${c.first.name}${rest > 1 ? ` +${rest - 1}` : ""}`, tone: c.first.state === "fail" ? "fail" : worthALook(c.first) ? "amber" : "dim" },
     checks?.tone === "fail" && { text: checks.text, tone: "fail" },
     reviewed?.tone === "amber" && { text: `${reviewed.since} ${reviewed.since === 1 ? "commit" : "commits"} not reviewed`, tone: "amber" },
@@ -305,6 +405,12 @@ export function claimsVerdict(rows, { tier = null, md = null, reviewed = null } 
     checks?.tip, reviewed?.tip, c.pending ? `${c.pending} still being proved` : null].filter(Boolean).join("\n");
   return { parts, text: parts.map((p) => p.text).join(" · "), tone: red ? "blocked" : claimsClean(c, md?.checks) ? "done" : "dim", tip };
 }
+
+// The run pane's Claims header, folded or not: the verdict's first part ("3 of 4 proven", in its
+// colour) and, when commits came after the last review (reviewedLine's `since`), how many, as a
+// plain fact: neither red nor amber. `parts` are the verdict's parts, painted or not.
+export const claimsHead = (parts, reviewed) => [parts[0],
+  reviewed?.since > 0 && { text: `${reviewed.since} ${reviewed.since === 1 ? "commit" : "commits"} not reviewed` }].filter(Boolean);
 
 // What stands between the claims and a merge, in words, or null when they are clean:
 // "3 of 4 proven, not yet: Drag to reorder", "checks red".
@@ -354,7 +460,8 @@ export function claimsAsk(run, stages = null, finished = Boolean(run?.phase === 
   const look = rows.filter(worthALook).map((k) => ({ ...k, look: true }));
   const shown = rows.filter((k) => k.state === "proven" && k.files.some(isImage)).map((k) => ({ ...k, look: false }));
   const top = [...look, ...shown].slice(0, 3);
+  const live = rows.filter((k) => k.state !== "outdated").length;
   const reviewed = reviewedLine(run?.proof?.md, run?.reviewedGap, { finished, claims: rows.length > 0 });
-  return { worthALook: top, more: rows.length - top.length, checks: checksLine(run?.proof?.md)?.text ?? null, reviewed,
+  return { worthALook: top, more: live - top.length, checks: checksLine(run?.proof?.md)?.text ?? null, reviewed,
     verdict: claimsVerdict(rows, { tier: run?.proof?.tier?.tier, md: run?.proof?.md, reviewed }) };
 }

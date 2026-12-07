@@ -31,12 +31,20 @@ const ids = (d) => ["a", "b", "c"].flatMap((n) => [find(d, `crew-need-dec-:${n}`
 test("each decision is a row, the first the open box, and the heading counts them", () => {
   view.decisions = [decision("a", { asked: ago(30) }), decision("b")];
   const d = crew(view, t);
-  assert.match(text(find(d, "crew-group-needs")), /Needs you · 2/);
+  assert.match(text(find(d, "crew-group-needs")), /NEEDS YOU2/);
   assert.deepEqual(ids(d), ["b"], "a is the box, b a row under it");
   assert.match(text(find(d, "crew-needs-box")), /Move a\?/);
   assert.match(text(find(d, "crew-needs-box")), /captain · 30m/);
   assert.match(text(find(d, "crew-need-dec-:b")), /Move b\?captain · 10m/);
   assert.equal(find(d, "crew-needs-captain"), null, "the dim note is gone");
+});
+
+test("a Crew heading: its title in capitals, the count in a pill of its own", () => {
+  view.decisions = [decision("a"), decision("b")];
+  const head = find(crew(view, t), "crew-group-needs");
+  assert.equal(text(head), "NEEDS YOU2");
+  assert.equal(text(find(head, "crew-count-needs")), "2");
+  assert.doesNotMatch(text(head), /·/);
 });
 
 test("a click on a row opens that decision as the box", () => {

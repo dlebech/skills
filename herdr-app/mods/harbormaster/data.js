@@ -19,7 +19,7 @@ import { parseDecidedLines } from "./decided.js";
 import { pendingLevels } from "./levels.js";
 import { tokenText } from "./context.js";
 import { dropCacheArgs } from "./media.js";
-import { proofOf, runTier, parseProofMd, parseAccepted, acceptedFile, pendingProofs, withAcceptance } from "./proof.js";
+import { proofOf, runTier, parseProofMd, parseAccepted, parseOutdated, claimFile, pendingProofs, withEntry } from "./proof.js";
 import { parsePlanClaims, claimResultLine, finalReviews, pickFinal } from "./claims.js";
 import { SAMPLER, ingest, recordRuns, setStored } from "./resources.js";
 import { writeHistory, writeHistoryBeforeDelete, deleteWait, historyWritten } from "./history.js";
@@ -72,6 +72,8 @@ const SCRIPT = [
   `  for m in "$d"/inbox/*.message; do [ -e "$m" ] && head -n 1 "$m"; done | grep -a -E '${NOT_ANSWERS}' | tail -c 8000; printf '\\037'`,
   // The user's acceptances of proof as it is (Accept on a Proof row), capped.
   '  head -c 20000 "$d/proof-accepted.json" 2>/dev/null; printf \'\\037\'',
+  // The claims the user marked Outdated (an Outdated on a Claims row), capped.
+  '  head -c 20000 "$d/proof-outdated.json" 2>/dev/null; printf \'\\037\'',
   // shared/'s Markdown file names, capped, for a finished run's Needs-you box: needaction.js
   // runReports picks the run's reports among them (one rule, so the two never drift apart).
   '  ls "$d/shared" 2>/dev/null | grep -iE "\\.md$" | head -200; printf \'\\037\'',
@@ -238,7 +240,7 @@ function parse(machine, stdout) {
 }
 
 function parseRun(machine, chunk) {
-  const [dir, orchFile, statusFile, plan, question, asked, parkedFile, closedFile, inbox, proofFile, proofNames, decidedFile, requests, acceptedFile, reportNames, waitFile] = chunk.split(US);
+  const [dir, orchFile, statusFile, plan, question, asked, parkedFile, closedFile, inbox, proofFile, proofNames, decidedFile, requests, acceptedFile, outdatedFile, reportNames, waitFile] = chunk.split(US);
   const orch = json(orchFile) ?? {};
   const status = json(statusFile) ?? {};
   const tasks = tasksOf(plan);
@@ -319,6 +321,8 @@ function parseRun(machine, chunk) {
       files: (proofNames ?? "").split("\n").map((f) => f.trim()).filter(Boolean),
       // Tasks the user accepted as they are (proof-accepted.json), and asks to prove still unread.
       accepted: parseAccepted(acceptedFile),
+      // The claims the user marked Outdated (proof-outdated.json): no longer to be proved.
+      outdated: parseOutdated(outdatedFile),
       asks: pendingProofs(requests),
     },
     // shared/'s Markdown files (names, as ls sorts them); needaction.js runReports picks its reports.
@@ -1066,15 +1070,17 @@ const MARK = 'd=$1 m=$2; { date -u +%Y-%m-%dT%H:%M:%SZ | tr -d "\\n"; printf "\\
 const DROP = 'f="${HERDR_ORCHESTRATION_ROOT:-$HOME/.herdr/hc-orchestration}/.captain-decisions.json"; [ -s "$f" ] && jq --arg id "$1" \'map(select(.id != $id))\' "$f" >"$f.tmp" && mv "$f.tmp" "$f"';
 export const dropDecision = (d) => exec("sh", ["-c", DROP, "sh", d.id], { on: d.machine });
 
-// proof-accepted.json in the run directory, which Harbormaster owns: read on the run's machine,
-// changed here, and written back only if it still holds what was read (else exit 3, and it is
-// read again), under a mkdir lock, through a temporary file of its own and mv, so two windows
-// accepting at once lose neither. A lock left by a killed writer is broken after a minute, as
-// resources.js does for .resources.json. Every value is an argument, never part of the script.
-// A failed read, or a file that is not a JSON object, is never overwritten: that throws.
-const READ_ACCEPTED = '[ -e "$1/proof-accepted.json" ] || exit 0; cat "$1/proof-accepted.json"';
-export const WRITE_ACCEPTED = [
-  'f="$1/proof-accepted.json" l="$1/proof-accepted.json.lock"',
+// proof-accepted.json and proof-outdated.json in the run directory, which Harbormaster owns: read
+// on the run's machine, changed here, and written back only if it still holds what was read (else
+// exit 3, and it is read again), under a mkdir lock, through a temporary file of its own and mv,
+// so two windows clicking at once lose neither. A lock left by a killed writer is broken after a
+// minute, as resources.js does for .resources.json. Every value is an argument, never part of the
+// script: $1 the run directory, $2 what was read, $3 the new text, $4 the file's name
+// (proof-accepted.json or proof-outdated.json). A failed read, or a file that is not a JSON object, is never overwritten:
+// that throws.
+const READ_CLAIM_FILE = '[ -e "$1/$2" ] || exit 0; cat "$1/$2"';
+export const WRITE_CLAIM_FILE = [
+  'f="$1/$4" l="$1/$4.lock"',
   'if ! mkdir "$l" 2>/dev/null; then',
   '  if [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] && mv "$l" "$l.$$" 2>/dev/null; then',
   '    if [ -n "$(find "$l.$$" -maxdepth 0 -mmin +1 2>/dev/null)" ] || [ -e "$l" ]; then rmdir "$l.$$"; else mv "$l.$$" "$l"; fi',
@@ -1087,26 +1093,31 @@ export const WRITE_ACCEPTED = [
   '[ "$have" = "$2" ] || exit 3',
   'printf "%s" "$3" >"$f.tmp.$$" && mv "$f.tmp.$$" "$f"',
 ].join("\n");
-async function changeAccepted(run, id, entry) {
+async function changeClaimFile(run, name, id, entry) {
   for (let i = 0; i < 5; i++) {
     if (i > 0) await exec("sleep", ["0.3"]).catch(() => {});
-    const got = await exec("sh", ["-c", READ_ACCEPTED, "sh", run.dir], { on: run.machine, timeout: readTimeout(run.machine) });
-    if (got.code !== 0) throw new Error(`could not read proof-accepted.json: ${(got.stderr || "").trim() || `exit ${got.code}`}`);
+    const got = await exec("sh", ["-c", READ_CLAIM_FILE, "sh", run.dir, name], { on: run.machine, timeout: readTimeout(run.machine) });
+    if (got.code !== 0) throw new Error(`could not read ${name}: ${(got.stderr || "").trim() || `exit ${got.code}`}`);
     let file;
-    try { file = acceptedFile(got.stdout); } catch { throw new Error("proof-accepted.json is not a JSON object; fix or delete it, then try again"); }
+    try { file = claimFile(got.stdout); } catch { throw new Error(`${name} is not a JSON object; fix or delete it, then try again`); }
     const was = got.stdout.replace(/\n+$/, "");
-    const out = await exec("sh", ["-c", WRITE_ACCEPTED, "sh", run.dir, was, withAcceptance(file, id, entry)], { on: run.machine, timeout: readTimeout(run.machine) });
+    const out = await exec("sh", ["-c", WRITE_CLAIM_FILE, "sh", run.dir, was, withEntry(file, id, entry), name], { on: run.machine, timeout: readTimeout(run.machine) });
     if (out.code === 0) return;
-    if (out.code !== 3) throw new Error(out.stderr || "could not write proof-accepted.json");
+    if (out.code !== 3) throw new Error(out.stderr || `could not write ${name}`);
   }
-  throw new Error("proof-accepted.json is being changed elsewhere; try again");
+  throw new Error(`${name} is being changed elsewhere; try again`);
 }
 
 // Accepts a claim as it is (a Claims row's Accept), for its current result line only; works
 // with the orchestrator gone, since nothing but this file changes.
-export const acceptProof = (run, row) => changeAccepted(run, row.id, { at: new Date().toISOString(), result: claimResultLine(row) });
+export const acceptProof = (run, row) => changeClaimFile(run, "proof-accepted.json", row.id, { at: new Date().toISOString(), result: claimResultLine(row) });
 // Takes an acceptance back (Unaccept): the row needs a look again.
-export const unacceptProof = (run, row) => changeAccepted(run, row.id, null);
+export const unacceptProof = (run, row) => changeClaimFile(run, "proof-accepted.json", row.id, null);
+// Marks a claim Outdated (no longer to be proved): it leaves the counts and the verdict. No inbox
+// message; the orchestrator reads the file.
+export const outdateClaim = (run, row) => changeClaimFile(run, "proof-outdated.json", row.id, { at: new Date().toISOString() });
+// Takes Outdated back: the claim counts again.
+export const unoutdateClaim = (run, row) => changeClaimFile(run, "proof-outdated.json", row.id, null);
 
 // Compacts the orchestrator's context: the answer goes into its inbox first, then /compact is
 // typed into its terminal (Claude Code and pi both take it as input), and only once the

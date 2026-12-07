@@ -18,7 +18,3 @@ export function agentsSummary(names, shown = 3) {
   const list = names.slice(0, shown).concat(names.length > shown ? [`+${names.length - shown}`] : []);
   return { head: `Agents · ${names.length}`, names: list.join(", ") };
 }
-
-// The decisions to show above a finished run's fold: the newest `n` the orchestrator made itself
-// (not the user's), since those are the ones to audit before a review. `decided` is newest first.
-export const auditDecisions = (decided, n = 3) => decided.filter((d) => d.by !== "user").slice(0, n);

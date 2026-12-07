@@ -57,12 +57,12 @@ const STAGES = ["done", "done", "implement"];
 test("plan.md's ## Claims: one claim per line, its AC, tasks and bar; nothing outside the section", () => {
   const c = parsePlanClaims(PLAN);
   assert.deepEqual(c.map((x) => x.id), ["C1", "C2", "C3", "C4"]);
-  assert.deepEqual(c[0], { id: "C1", text: "Drag a card to reorder the list", ac: "3", tasks: ["t1"], bar: 2 });
+  assert.deepEqual(c[0], { id: "C1", text: "Drag a card to reorder the list", ac: "3", tasks: ["t1"], bar: 2, kind: null, outdated: null });
   assert.deepEqual(c[1].tasks, ["t1", "t2"]);
   assert.equal(c[1].bar, null, "no bar: the run's tier");
   assert.equal(c[3].bar, 3);
   assert.deepEqual(parsePlanClaims("# Plan\n## Tasks\n- t1 x\n"), [], "an old plan has no claims");
-  assert.deepEqual(parsePlanClaims("## Claims\nC1 Just the words\n")[0], { id: "C1", text: "Just the words", ac: null, tasks: [], bar: null });
+  assert.deepEqual(parsePlanClaims("## Claims\nC1 Just the words\n")[0], { id: "C1", text: "Just the words", ac: null, tasks: [], bar: null, kind: null, outdated: null });
 });
 
 test("proof.md's ## C<n> sections are claims with Shot, Test and Clip lines; task sections stay tasks", () => {
@@ -132,16 +132,16 @@ test("every claim proven or accepted is clean; a red check is not", () => {
 
 test("Accept and Ask to prove sit on claim rows; the ask is a 'prove C<n> to T<n>:' inbox line", () => {
   const rows = claimRows(run().proof, run(), STAGES);
-  assert.deepEqual(claimActions(rows[0]), [], "a proven claim offers nothing");
-  assert.deepEqual(claimActions(rows[2]), [], "nor one still being proved");
-  assert.deepEqual(claimActions(rows[1]), ["accept", "ask"]);
+  assert.deepEqual(claimActions(rows[0]), ["outdate"], "a proven claim offers only Outdated");
+  assert.deepEqual(claimActions(rows[2]), ["outdate"], "as does one still being proved");
+  assert.deepEqual(claimActions(rows[1]), ["accept", "ask", "outdate"]);
   const msg = claimProveRequest(rows[1]);
   assert.equal(msg.split("\n")[0], "prove C2 to T2: pass — 2 tests (needs a screenshot)");
   assert.match(msg.split("\n")[1], /prove claim C2 \("The new order is saved across restarts"\) to T2, with a screenshot/);
   const asks = pendingProofs(msg);
   const asked = claimRows(run({ asks }).proof, run(), STAGES);
   assert.equal(asked[1].asked, true);
-  assert.deepEqual(claimActions(asked[1]), ["accept", "asked"]);
+  assert.deepEqual(claimActions(asked[1]), ["accept", "asked", "outdate"]);
 });
 
 test("the whole-branch checks are one line, green or red", () => {
@@ -283,7 +283,7 @@ test("a Result: line it can't read shows as such, wanting a look, not as not pro
   assert.deepEqual(claimPill(rows[0]), { text: "can't read result", tone: "amber" });
   assert.equal(rows[0].why, "Result: looks good to me");
   assert.equal(claimResultLine(rows[0]), "unreadable — looks good to me");
-  assert.deepEqual(claimActions(rows[0]), ["accept", "ask"]);
+  assert.deepEqual(claimActions(rows[0]), ["accept", "ask", "outdate"]);
   assert.equal(claimCounts(rows).first.id, "C1");
   // A claim with no Result: line at all is still just not proven.
   assert.equal(rows[1].unreadable, null);

@@ -10,7 +10,7 @@ If `final-review` is on, or T0 tasks merged without a task review ([speed.md](sp
 
 - Start a fresh agent with the reviewer profile (or the specialist profile for a large branch) named `rev-<prefix>-final` in the integration worktree, or with several repositories, in the first one with the others' paths in its task.
 - Name a code-review skill in its task as in the skill's section 4 (`<skill-dir>/scripts/review-skill.sh <kind> <integration worktree>`).
-- It reviews `<default>...<integration>` in each against `spec.md` for what per-task reviews miss: bugs across task and repository boundaries, such as an API and its client disagreeing, unmet acceptance criteria, duplication across tasks, dead code, inconsistencies, modules grown too large. Same rules as the skill's section 4: read-only, findings to a file, at most about 15.
+- It reviews `<default>...<integration>` in each against `spec.md` for what per-task reviews miss: bugs across task and repository boundaries, such as an API and its client disagreeing, unmet acceptance criteria, claims whose evidence does not fit their kind or does not show them, duplication across tasks, dead code, inconsistencies, modules grown too large. Same rules as the skill's section 4: read-only, findings to a file, at most about 15.
 - Triage them, and fix must-fix findings as one more task with no task review.
 - With rounds left, remove the reviewer and start another fresh one, named `rev-<prefix>-final-<round>`, on the branch with those fixes merged.
 - After the last round, let the user pick among the nice-to-haves, or record them as follow-ups.

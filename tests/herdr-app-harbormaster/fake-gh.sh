@@ -48,7 +48,7 @@ case "$args" in
     req=$(cat "$scratch/reviewer-$n" 2>/dev/null)
     jq -n --argjson n "$n" --arg u "$u" --arg req "$req" --arg ago "$(date -u -d '45 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" '{number:$n,title:"Fake PR",state:"OPEN",isDraft:false,reviewDecision:(if $n == 72 or $n == 90 then null else "APPROVED" end),
       reviews:(if $n == 72 or $n == 90 then [] else [{author:{login:"kim"},state:"APPROVED",submittedAt:"2026-11-17T01:00:00Z"}] end),reviewRequests:(if $req != "" then [{login:$req}] else [] end),
-      author:{login:"cy"},statusCheckRollup:(if $n == 70 then [{name:"build",status:"IN_PROGRESS",conclusion:"",startedAt:$ago,detailsUrl:"https://x/1"}] elif $n >= 60 then [{name:"build",status:"COMPLETED",conclusion:"SUCCESS",completedAt:"2026-11-17T01:00:00Z",startedAt:"2026-11-17T00:50:00Z",detailsUrl:"https://x/1"}] else [] end),url:$u,headRefName:"x",headRefOid:"sha\($n)",body:"",updatedAt:"2026-11-17T01:00:00Z"}'
+      author:{login:"cy"},statusCheckRollup:(if $n == 70 then [{name:"build",status:"IN_PROGRESS",conclusion:"",startedAt:$ago,detailsUrl:"https://x/1"}] elif $n >= 60 then [{name:"build",status:"COMPLETED",conclusion:"SUCCESS",completedAt:"2026-11-17T01:00:00Z",startedAt:"2026-11-17T00:50:00Z",detailsUrl:"https://x/1"}] else [] end),url:$u,headRefName:"x",headRefOid:"sha\($n)",body:(if $n == 65 then "## Merge danger\nTwo-way door — a revert undoes it\n" else "" end),updatedAt:"2026-11-17T01:00:00Z"}'
     ;;
   *"api graphql"*"owner=fake-two"*)
     n=$(grep -o 'number=[0-9]*' <<<"$args" | head -1 | cut -d= -f2)
