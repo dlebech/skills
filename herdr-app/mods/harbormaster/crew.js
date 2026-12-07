@@ -337,12 +337,15 @@ function mergeClaims(m, r) {
   const reviewed = boxReviewed(r);
   if (!rows.length && !checks && !reviewed) return null;
   const tone = (k) => (k.state === "fail" ? t.blocked : k.look ? AMBER(t) : PASS(t));
+  // Why it wants a look: what Harbormaster can't read in its section ("2 shots, no Result: line"), else its result's why.
+  const reason = (k) => (k.state === "unreadable" && k.problem) || k.why || null;
   const row = (k) => h_flex().id(`crew-claim-${r.key}-${k.id}`).gap(8).items_center().min_w(0)
-    .tooltip([`${k.id} ${k.name}`, k.why, k.ac ? `AC ${k.ac}` : null].filter(Boolean).join("\n"))
+    .tooltip([`${k.id} ${k.name}`, reason(k), k.ac ? `AC ${k.ac}` : null].filter(Boolean).join("\n"))
     .child(div().flex_none().w(18).text_size(10.5).font_semibold().text_color(tone(k)).child(k.id))
     .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.foreground)
-      .child(k.why ? `${k.name} · ${k.why}` : k.name))
-    .children(k.look ? claimActions(k).map((a) => proofAction(view, t, r, k, a, quietButton)) : []);
+      .child(reason(k) ? `${k.name} · ${reason(k)}` : k.name))
+    // Outdated stays in the run's pane: the box is too small for a third button.
+    .children(k.look ? claimActions(k).filter((a) => a !== "outdate").map((a) => proofAction(view, t, r, k, a, quietButton)) : []);
   const pane = () => openOverlay({ mod: "harbormaster", kind: "dialog", width: 560, height: 700, props: { ...runProps(r), proof: true } });
   // Commits after the last review are the first thing worth a look; a quiet Reviewed line goes after the checks.
   const reviewedRow = reviewed && div().id(`crew-reviewed-${r.key}`).truncate().text_size(11)

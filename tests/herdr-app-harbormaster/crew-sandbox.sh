@@ -67,6 +67,9 @@
 #                 proven with a shot, C2 a pass without its shot, C3 partial, C5 unproven -> approved — merge,
 #                 the box's merge ask: C2, C3, C5 worth a look, +2 more, the checks line (t10)
 #   reviewed-current  as claims-merge, its Reviewed line at the branch's HEAD (claims-merge itself: two commits since, amber)
+#   claims-kinds  finished, folder "acme" (peer), fake-two/api#67 approved and green; claims in every state: C1 proven
+#                 (captioned shots), C2 docs with a Doc: line, C3 logic without tests (needs tests), C4 two shots and no
+#                 Result: line (can't read result), C5 outdated in plan.md, C6 outdated by the user (proof-outdated.json)
 #   report-run    finished, no PR, shared/final-report.md (+ t1-report.md) -> finished — read and close
 #   asks-question running, question.md with Options, Recommended and Blocks -> a question box
 #   asks-and-pr   finished plan (2/2), open self-flow PR fake-two/app#90 with proof, and a
@@ -246,6 +249,15 @@ make_runs() {
   mkdir -p "$cm/shared/proof"
   convert -size 640x400 xc:'#22324a' -fill '#e8eef7' -pointsize 34 -annotate +40+200 'Card dragged to row 2' "$cm/shared/proof/t1-drag.png"
   printf '# Proof: claims-merge\nTier: T2\nChecks: green — 1497 tests, build, lint, CI\n\n## C1 Drag a card to reorder the list\nResult: pass — dragging moves the card\nShot: shared/proof/t1-drag.png\nTest: reorder moves the card — pass\n\n## C2 The new order is saved across restarts\nResult: pass — 2 tests\nTest: order persists — pass\n\n## C3 Undo puts the card back\nResult: partial — undo works once, not twice\nTest: undo once — pass\n\n## C4 Keyboard reordering with Alt+arrows\nResult: pass — 3 tests\nShot: shared/proof/t1-drag.png\n' >"$cm/proof.md"
+  local ck=$S/runs/skills/claims-kinds
+  RUN_FOLDER=$S/work/acme mkrun claims-kinds finished feat "Claims kinds" "${day}T08:30:00Z" 2/2 merged merged --progress "PR approved" \
+    --pr fake-two/api https://github.com/fake-two/api/pull/67
+  printf '\nProof tier: T2\n\n## Claims\n- C1 Drag a card to reorder the list — AC 3 — tasks t1 — kind ui\n- C2 The docs say how to reorder — AC 4 — kind docs\n- C3 The new order is saved across restarts — AC 5 — tasks t2 — kind logic\n- C4 Level walk-up keeps the selection — AC 6 — tasks t2\n- C5 Undo puts the card back — tasks t2 — outdated: replaced by C6\n- C6 Undo and redo restore the order — AC 7 — tasks t2\n' >>"$ck/plan.md"
+  mkdir -p "$ck/shared/proof"
+  convert -size 640x400 xc:'#22324a' -fill '#e8eef7' -pointsize 34 -annotate +40+200 'Card dragged to row 2' "$ck/shared/proof/t1-drag.png"
+  convert -size 640x400 xc:'#2a3a2a' -fill '#e8eef7' -pointsize 34 -annotate +40+200 'Card dropped' "$ck/shared/proof/t1-drop.png"
+  printf '# Proof: claims-kinds\nTier: T2\nChecks: green — 1497 tests, build, lint, CI\n\n## C1 Drag a card to reorder the list\nResult: pass — dragging moves the card\nShot: shared/proof/t1-drag.png — the card mid-drag, row 2 highlighted\nShot: shared/proof/t1-drop.png — after the drop, the list in its new order\n\n## C2 The docs say how to reorder\nResult: pass — documented\nDoc: docs/reorder.md — the Reordering section\nDoc: `git diff a1b2c3..d4e5f6 -- docs/` - what changed\n\n## C3 The new order is saved across restarts\nResult: pass — checked by hand\n\n## C4 Level walk-up keeps the selection\nShot: shared/proof/t1-drag.png\nShot: shared/proof/t1-drop.png\n\n## C6 Undo and redo restore the order\nResult: partial — redo not shown\n' >"$ck/proof.md"
+  printf '{"C6": {"at": "%s", "why": ""}}\n' "$(date -u -d '-3 min' +%Y-%m-%dT%H:%M:%SZ)" >"$ck/proof-outdated.json"
   # The branch's Reviewed line: claims-merge was reviewed two commits ago (amber), reviewed-current at its HEAD.
   local sn=$S/work/acme g="git -C $S/work/acme -c user.name=t -c user.email=t@t"
   $g checkout -q -B claims-merge && $g commit -q --allow-empty -m reviewed && local rsha; rsha=$($g rev-parse --short HEAD)

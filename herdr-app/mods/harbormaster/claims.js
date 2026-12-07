@@ -186,6 +186,34 @@ export function claimPill(k, finished = false) {
 // accepted or outdated one doesn't.
 export const worthALook = (k) => ["fail", "partial", "below", "unreadable", "unproven"].includes(k.state);
 
+// The outdated claims as the one dim line under the others: {count, text: "2 outdated",
+// names: "C3 Level walk-up, C9 Old sort", rows}; null with none.
+export function outdatedLine(rows) {
+  const out = rows.filter((k) => k.state === "outdated");
+  if (!out.length) return null;
+  return { count: out.length, text: `${out.length} outdated`, names: out.map((k) => `${k.id} ${k.name}`).join(", "), rows: out };
+}
+
+// Why a row is outdated, in words: "outdated: replaced by C10" (its plan.md line), "outdated in
+// the plan" (no reason given), "you marked it outdated 3m ago". `agoOf` turns a time in ms into "3m ago".
+export function outdatedReason(k, agoOf = null) {
+  const o = k.outdated;
+  if (!o) return null;
+  if (o.by === "plan") return o.why ? `outdated: ${o.why}` : "outdated in the plan";
+  const at = o.at ? Date.parse(o.at) : NaN;
+  return `you marked it outdated${agoOf && !Number.isNaN(at) ? ` ${agoOf(at)}` : ""}${o.why ? `: ${o.why}` : ""}`;
+}
+
+// A row's shots and clips with a caption, one line each: [{name (the file name), caption}].
+export function captionLines(k) {
+  const caps = k.captions ?? {};
+  return [...(k.shots ?? []), ...(k.clips ?? [])].filter((f) => caps[f]).map((f) => ({ name: f.split("/").pop(), caption: caps[f] }));
+}
+
+// Where a claim comes from, for its unfolded row: "AC 3 · tasks t1, t3 · bar T3 · kind ui".
+export const claimWhere = (k) => [k.ac && `AC ${k.ac}`, k.tasks?.length > 0 && `tasks ${k.tasks.join(", ")}`,
+  k.tier !== null && k.tier !== undefined && `bar T${k.tier}`, k.kind && `kind ${k.kind}`].filter(Boolean).join(" · ");
+
 // The user's say on a row: Accept or Ask to prove, unless it is proven or still being proved;
 // Unaccept once accepted. "asked" while an ask waits. Outdated on every row not outdated (a
 // revision can make a proven claim moot too), and its undo, "unoutdate", on one the user marked;

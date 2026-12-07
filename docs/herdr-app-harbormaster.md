@@ -365,25 +365,35 @@ A claim row is its id, its words, its evidence and a pill:
 - **evidence**: a strip of thumbnails (the first three, then `+n`; a click opens the screenshot in
   a Harbormaster overlay, scaled to fit, `‹` `›` for the others, Esc or ✕ to close; a file over 6 MB
   is not copied and says "too large to preview"), a `▶` for a clip, which opens in the system player,
-  and `4 tests ✓` with the tests' names on hover (`1 of 4 tests ✗` in red when one failed);
+  a small `doc` chip per `Doc:` line (the reference and its caption on hover; it doesn't open), and
+  `4 tests ✓` with the tests' names on hover (`1 of 4 tests ✗` in red when one failed);
 - **pill**: `proven` (green), `not proven yet` (dim: its tasks are still under way, or proof.md says
-  `pending — <why>`), `needs a screenshot` / `needs a clip` (amber: a pass below its bar), `partial`
-  (amber), `fail` (red), `can't read result` (amber: its `Result:` line starts with a word
-  Harbormaster doesn't know; the row shows the line), `not proven` (amber: nothing proves it and its
+  `pending — <why>`), `needs a screenshot` / `needs a clip` / `needs tests` / `needs a doc reference`
+  (amber: a pass without the evidence its kind and bar ask for), `partial` (amber), `fail` (red),
+  `can't read result` (amber: Harbormaster can't judge its section, and the row says why after its
+  words, dim, such as `2 shots, no Result: line`), `not proven` (amber: nothing proves it and its
   tasks are done, or the run is finished), or `accepted` (muted).
 
 Tiers are each claim's **bar**: the run's tier (`Proof tier:` in plan.md), or the claim's own when it
 asks for more (never less). T0 and T1 ask for tests, T2 a screenshot (a clip will do), T3 a clip, from a guided demo where
 one can be recorded. The tier stays out of the headline.
 
-Click a row for what its pill doesn't say: the result's why, where it comes from (`AC 3 · tasks t1, t3 ·
-bar T3`) and, unless it is proven or still being proved, two buttons. **Accept** takes it as it
+Click a row for what its pill doesn't say: why Harbormaster can't read it (amber, on top), the
+result's why, each shot's and clip's caption (`t1-drag.png — the card mid-drag`), where it comes from
+(`AC 3 · tasks t1, t3 · bar T3 · kind ui`) and its buttons: unless it is proven or still being proved,
+**Accept** and **Ask to prove**, and on any row **Outdated**. **Accept** takes it as it
 is: Harbormaster records it in the run's `proof-accepted.json` itself, so it works with the
 orchestrator gone; the claim stops wanting a look and the verdict counts it apart. It holds only while
 the claim's result line is the same: once proof.md says something else, it wants a look again.
 **Unaccept** takes it back. **Ask to prove** writes `prove C2 to T2: <the result line>` to the run's
 inbox, woken like an answer; the row reads `asked…` until the orchestrator has handled it or the result
 changes (the click is kept 15 s in shared state `harbormaster.asked`, per run and claim, so other copies show it too; after that, and across a reload, it reads from the unread message). Neither answers an open question.
+**Outdated** says the claim no longer applies (a revision changed it): Harbormaster records it in the
+run's `proof-outdated.json`, as it does acceptances, and the claim leaves the counts and the verdict.
+Unfolded, the outdated claims (yours and those retired on their plan.md line) fold into one dim line
+under the others, `▸ 2 outdated · C5 Undo puts the card back, C6 …`; a click lists them dimmed, each
+with why (`outdated: replaced by C6`, or `you marked it outdated 3m ago`) and, on one you marked,
+**Not outdated** to take it back. The Needs-you box's claim lines keep only Accept and Ask to prove.
 
 Under the claims, the whole-branch checks (suite, build, lint, CI) are one line from proof.md's
 `Checks:` header: `Checks ✓ 1497 tests, build, lint, CI` in green, `Checks ✗ …` in red, or dim while
