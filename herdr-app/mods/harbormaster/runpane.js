@@ -9,6 +9,7 @@ import { tokenText, tokenDetail, startedTip, runAgeText } from "./context.js";
 import { liveUsage } from "./resources.js";
 import { claimCounts, claimsVerdict, claimResultLine, claimPill, claimActions, checksLine, reviewedLine, worthALook, hasClaims, outdatedLine, outdatedReason, captionLines, claimWhere } from "./claims.js";
 import { thumbs } from "./viewer.js";
+import { openGallery, mediaItems } from "./gallery.js";
 import { levelChoices, autonomyTip, tierTip } from "./levels.js";
 import { stepText, quietText, flowState, ciState } from "./attention.js";
 import { mergePath } from "./mergepath.js";
@@ -22,7 +23,7 @@ import { askClick } from "./askclick.js";
 import { issueLinkPill } from "./issuelinks.js";
 import { reviewFlows } from "./tracking.js";
 import { showsFlow } from "./needaction.js";
-import { T, drawnInPane, pill, withContext, withUsage, statusDot, STAGE, stagesOf, taskStrip, tasksText, noteRows, actionButton, actionRow, PASS, AMBER, isOpen, runProps } from "./cardparts.js";
+import { T, drawnInPane, pill, withContext, withUsage, statusDot, STAGE, stagesOf, taskStrip, tasksText, noteRows, actionButton, actionRow, PASS, AMBER, isOpen, runProps, PILL_COLOR } from "./cardparts.js";
 import { needItemsOf, markProofRead, firstToOpen, reviewedOf, said, isFinished, claimRowsOf, pathLink } from "./needitems.js";
 import { blockingAction, addressRows, flowToggle, runFacts, waitNote, needBox, cardNotes } from "./needbox.js";
 
@@ -266,11 +267,6 @@ function prDetail(t, pr, i, related = false, away = false) {
     .when(Boolean(state), (el) => el.child(pill(t, state, tone)));
 }
 
-// ---- proof ----
-
-// The colour of a claim's pill (claims.js claimPill's tone).
-const PILL_COLOR = { pass: PASS, fail: (t) => t.blocked, amber: AMBER, dim: () => "dim", muted: () => "muted" };
-
 // ---- the run's level tags ----
 
 // A run's tags, as the pane header and its Crew row show them: its type, then its autonomy and,
@@ -470,6 +466,7 @@ function claimsSection(view, t, r, stages) {
   const s = claimsSummary(t, r, stages);
   const finished = isFinished(r);
   const key = `pf-${r.key}`, open = isOpen(view, key);
+  const all = mediaItems(s.rows, finished); // every claim's shots, for the viewer's ‹ ›
   const row = (k, dim = false) => {
     const id = `${r.key}-${k.id}`;
     const more = view.proofRows?.has(id);
@@ -501,7 +498,7 @@ function claimsSection(view, t, r, stages) {
           .child(div().min_w(0).when(!more, (e) => e.truncate()).text_size(TYPE.body).text_color(dim ? t.muted : t.foreground).child(k.name))
           .when(Boolean(problem) && !more, (e) => e.child(div().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(problem)))
           .when(Boolean(reason) && !more, (e) => e.child(div().min_w(0).truncate().text_size(TYPE.meta).text_color(t.dim).child(reason))))
-        .when(k.files.length > 0, (e) => e.child(thumbs(view, t, r, k.id, k.files)))
+        .when(k.files.length > 0, (e) => e.child(thumbs(view, t, r, k.id, k.files, all)))
         .when(k.docs.length > 0, (e) => e.children(k.docs.map((d, i) => docChip(t, `pf-doc-${id}-${i}`, d))))
         .when(Boolean(tests), (e) => e.child(tests))
         .when(k.asked && !more, (e) => e.child(div().flex_none().text_size(TYPE.meta).text_color(t.muted).child("asked…")))
@@ -520,7 +517,11 @@ function claimsSection(view, t, r, stages) {
   };
   const live = s.rows.filter((k) => k.state !== "outdated");
   const shown = open ? live : live.filter(worthALook);
-  return stack(foldLine(view, t, key, `${s.tip ? `${s.tip}\n` : ""}${open ? "Show only the claims worth a look" : `Show every claim (${live.length})`}`, s.parts,
+  // "View all": every claim with its shots at a readable size, in an overlay (gallery.js).
+  const viewAll = div().id(`pf-gallery-${r.key}`).flex_none().ml(4).px(6).rounded(4).bg(t.raised).text_color(t.muted).cursor_pointer()
+    .hover((st) => st.text_color(t.foreground)).tooltip("Every claim with its shots, docs and tests")
+    .on_click((_e, cx) => { cx.stop_propagation(); openGallery(r, s.rows, s.parts, finished, runName(r.branch, r.topic).title); }).child("View all");
+  return stack(foldLine(view, t, key, `${s.tip ? `${s.tip}\n` : ""}${open ? "Show only the claims worth a look" : `Show every claim (${live.length})`}`, [...s.parts, { el: viewAll }],
     // Unfolding the Claims section is reading it.
     () => markProofRead(r), "Claims"),
   [...shown.map((k) => row(k)), ...(open ? outdatedRows(view, t, r, s.rows, (k) => row(k, true)) : []), checksRow, reviewRow, open && md ? h_flex().pt(2).child(pathLink(t, r, `pf-md-${r.key}`, "proof.md", "proof.md")) : null]);

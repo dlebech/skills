@@ -14,6 +14,7 @@
 #   click <x> <y>   left click at screen coordinates on the Xvfb display (XTest; never the user's)
 #   hover <x> <y>   move the pointer there (tooltips)
 #   scroll <x> <y> [n]  wheel down n notches (default 10) with the pointer there
+#   key <keysym>    press and release one key (X keysym names: Right, Left, Return, Escape)
 #   decisions [none]  write .captain-decisions.json in the scratch runs root: two open captain decisions, one naming no run
 #                   (board-1068, recommended Yes) and one about the run asks-you (recommended Not yet), asked 40 and
 #                   12 minutes ago; `none` removes the file. The sidebar shows them as rows in Needs you (#50)
@@ -79,6 +80,8 @@
 #                 once its proof is read: the green "Ready to merge" box (t23)
 #   ci-stalled    running, fake-two/api#70 with a check running 45 min (usual 10, from ci-base's #62-64) -> amber "quiet"-like stall, at once
 #   partial-run   the same with t2 partial (#61)                         -> read: "Proof read · 1/2 pass, 1 partial …"
+#   gallery-run   finished, no PR, 9 claims with captioned shots, a clip, a Doc: line, an unreadable
+#                 section, a failure and an outdated claim -> the Claims line's View all, the gallery and the viewer
 # For an approval over two PRs with comments (t17), fake PRs through fake-gh.sh (installed as
 # <scratch>/bin/gh, first on the app's PATH; it answers only owner "fake-two", the real gh the rest):
 #   two-prs       running, folder "acme" (peer), fake-two/api#1799 (2 comments) and fake-two/web#1372 (9; one PR per repo in status.json),
@@ -321,6 +324,21 @@ Q
   mkrun partial-run finished feat "Partial run" "${day}T08:40:00Z" 2/2 merged merged --progress "PR up with proof" \
     --pr fake-two/api https://github.com/fake-two/api/pull/61
   printf '# Proof: partial-run\nTier: T1\n\n## t1 build\nTier: T1\nChecked: tests\nResult: pass — 12 tests\n\n## t2 polish\nTier: T1\nChecked: tests\nResult: partial — one case not run\n' >"$S/runs/skills/partial-run/proof.md"
+  # The claims gallery (hmc t3): nine claims, most with captioned shots.
+  local gr=$S/runs/skills/gallery-run
+  mkrun gallery-run finished feat "Gallery run" "${day}T08:20:00Z" 2/2 merged merged --progress "proof gathered"
+  printf '\nProof tier: T2\n\n## Claims\n- C1 Drag a card to reorder the list — kind ui\n- C2 The new order is saved across restarts — kind logic\n- C3 Undo puts the card back — kind ui\n- C4 The docs say how to reorder — kind docs\n- C5 Keyboard reordering with Alt+arrows — kind ui\n- C6 A guided tour of reordering — kind flow\n- C7 Reorder by drag on touch screens — outdated: replaced by C5\n- C8 The board shows who moved a card — kind ui\n- C9 Moves sync to other open windows — kind ui\n' >>"$gr/plan.md"
+  mkdir -p "$gr/shared/proof"
+  local n c
+  for n in c1-drag:'#22324a':'Card dragged to row 2' c1-drop:'#2a3d2f':'Dropped: order 2, 1, 3' c1-after:'#3a2f4a':'After reload: 2, 1, 3' \
+    c3-undo:'#4a3a22':'Undo: back to row 1' c3-redo:'#22424a':'Redo: row 2 again' c5-keys:'#2f3a4a':'Alt+Down moves it' \
+    c6-step1:'#40304a':'Tour step 1 of 4' c6-step2:'#4a2a2a':'Tour step 2: stuck' c7-touch:'#333333':'Touch drag (old)' \
+    c8-who:'#2a4a3a':'Moved by kim, 2 min ago' c9-sync:'#3a4a2a':'Window B updated'; do
+    IFS=: read -r f c txt <<<"$n"
+    convert -size 1280x800 xc:"$c" -fill '#e8eef7' -pointsize 64 -annotate +60+420 "$txt" "$gr/shared/proof/$f.png"
+  done
+  printf 'fake' >"$gr/shared/proof/c5-keys.mp4"
+  printf '# Proof: gallery-run\nTier: T2\nChecks: green — 1497 tests, build, lint\n\n## C1 Drag a card to reorder the list\nResult: pass — dragging moves the card\nShot: shared/proof/c1-drag.png — the card mid-drag over row 2\nShot: shared/proof/c1-drop.png — dropped; the list reads 2, 1, 3\nShot: shared/proof/c1-after.png — after a reload, still 2, 1, 3\nTest: reorder moves the card — pass\n\n## C2 The new order is saved across restarts\nResult: pass — 2 tests\nTest: order persists — pass\nTest: order survives a reload — pass\n\n## C3 Undo puts the card back\nResult: partial — undo works once, not twice\nShot: shared/proof/c3-undo.png — one undo: back to row 1\nShot: shared/proof/c3-redo.png\n\n## C4 The docs say how to reorder\nResult: pass — the guide has a section\nDoc: docs/board.md#reordering — the Reordering section\nDoc: README.md — one line under Features\n\n## C5 Keyboard reordering with Alt+arrows\nResult: pass — shown\nShot: shared/proof/c5-keys.png — Alt+Down moves the focused card\nClip: shared/proof/c5-keys.mp4 — three moves in a row\n\n## C6 A guided tour of reordering\nResult: fail — the tour stops at step 2\nShot: shared/proof/c6-step1.png — step 1 opens\nShot: shared/proof/c6-step2.png — step 2 never ends\nTest: tour reaches the end — fail\n\n## C7 Reorder by drag on touch screens\nResult: pass — touch drag\nShot: shared/proof/c7-touch.png — a touch drag\n\n## C8 The board shows who moved a card\nShot: shared/proof/c8-who.png — the move note under the card\n\n## C9 Moves sync to other open windows\nResult: pass — shown\nShot: shared/proof/c9-sync.png — window B follows window A\n' >"$gr/proof.md"
 }
 
 case $cmd in
@@ -404,6 +422,21 @@ case $cmd in
   click) sandbox_env; xtest "$1" "$2" click ;;
   hover) sandbox_env; xtest "$1" "$2" move ;;
   scroll) sandbox_env; xtest "$1" "$2" scroll "${3:-10}" ;;
+  key) sandbox_env; python3 -I - "$1" <<'KEY'
+import ctypes, sys, time
+x11 = ctypes.CDLL("libX11.so.6"); xt = ctypes.CDLL("libXtst.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XStringToKeysym.restype = ctypes.c_ulong
+d = x11.XOpenDisplay(None)
+if not d: sys.exit("cannot open the sandbox display")
+d = ctypes.c_void_p(d)
+code = x11.XKeysymToKeycode(d, ctypes.c_ulong(x11.XStringToKeysym(sys.argv[1].encode())))
+if not code: sys.exit(f"no key {sys.argv[1]}")
+xt.XTestFakeKeyEvent(d, code, 1, 0); x11.XFlush(d); time.sleep(0.05)
+xt.XTestFakeKeyEvent(d, code, 0, 0); x11.XFlush(d); time.sleep(0.2)
+x11.XCloseDisplay(d)
+KEY
+    ;;
   hc) sandbox_env; hc "$@" ;;
   env)
     echo "export HERDR_APP_HOME=$S/home HC_SESSION=$session HERDR_ORCHESTRATION_ROOT=$S/runs"

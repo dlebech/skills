@@ -305,6 +305,8 @@ export const edgeColor = (t, edge) => opaque(edge === "amber" ? AMBER(t) : edge 
 export const PASS = (t) => t.ansi2 ?? "#3fa055";
 
 export const AMBER = (t) => t.working;
+// The colour of a claim's pill (claims.js claimPill's tone), for the run pane's rows and the gallery alike.
+export const PILL_COLOR = { pass: PASS, fail: (t) => t.blocked, amber: AMBER, dim: (t) => t.dim, muted: (t) => t.muted };
 
 // Folds with a header (Claims, Decisions, Tokens) look the same: a dim chevron, the section's
 // name in semibold, then a one-line summary in normal text; colour only on status words. Open state per key in

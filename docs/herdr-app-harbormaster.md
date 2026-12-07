@@ -395,6 +395,17 @@ under the others, `▸ 2 outdated · C5 Undo puts the card back, C6 …`; a clic
 with why (`outdated: replaced by C6`, or `you marked it outdated 3m ago`) and, on one you marked,
 **Not outdated** to take it back. The Needs-you box's claim lines keep only Accept and Ask to prove.
 
+**View all**, on the Claims fold line, opens the claims gallery (`gallery.js`), an overlay with every
+claim as a block: its id, words, kind and pill, why it is not proven in one dim line, then its shots and
+clips at a readable size, each with its caption under it (its file name when it has none), its `Doc:`
+lines and its tests. Claims worth a look come first, then the rest in plan order; outdated ones fold
+under one `n outdated claims` line at the end, dimmed once unfolded. `←` `→` move between claims (the
+list scrolls to the one marked), Enter opens its first shot, Esc closes. A shot opens the viewer, from
+the gallery or from a row's thumbnails alike, and its `‹` `›` (or `←` `→`) walk every claim's shots in
+gallery order, not just one claim's. Above each image the viewer says whose shot it is, `C3 · Undo puts
+the card back · partial`, with the shot's caption under it and `4/11` beside it. A run from before
+claims still opens its task's own screenshots, as before.
+
 Under the claims, the whole-branch checks (suite, build, lint, CI) are one line from proof.md's
 `Checks:` header: `Checks ✓ 1497 tests, build, lint, CI` in green, `Checks ✗ …` in red, or dim while
 still running (`Checks pending CI`), with the details on hover. A run planned before claims (no
