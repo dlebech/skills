@@ -107,7 +107,8 @@ spec's words. Harbormaster shows them in the run pane's Claims section.
   | `flow` | a clip | a clip | a clip | a clip |
 
   Pick the kind so the evidence fits: a docs change is `kind docs`, never a screenshot of a doc; a
-  logic claim never needs a screenshot. Without a kind, a claim's bar is the run's tier, or its own
+  logic claim never needs a screenshot. Harbormaster checks only the screenshot or clip of a `ui`
+  claim; its tests at T0 and T1 are the reviewer's to check. Without a kind, a claim's bar is the run's tier, or its own
   `bar` when that asks for more (a `bar` below the run's tier is ignored), and the tier rules below
   apply. `bar` still raises a `ui` claim's tier; when a kind and a `bar` disagree, the kind wins (a
   `kind docs` claim with `bar T2` still needs only a `Doc:` line).
