@@ -74,7 +74,7 @@ Doc: docs/a.md - the steps
   assert.equal(rowsOf(p)[0].state, "proven");
 });
 
-test("run 1460's C7: result only in the heading, two shots with a note, no Result: line → unreadable, saying why", () => {
+test("a freehand section: result only in the heading, two shots with a note, no Result: line → unreadable, saying why", () => {
   const md = `## C7 The gallery opens — proven
 - Shots: shared/proof/c7-a.png, shared/proof/c7-b.png (the overlay)
 The gallery opens from the header.
