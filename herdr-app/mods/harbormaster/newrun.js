@@ -623,8 +623,9 @@ export function newRunView(view, t) {
   const drafts = nr.kind === "review" && field(t, "Review comments",
     h_flex().gap(6).children(DRAFTS.map((d) => pill(t, `nr-d-${d.id}`, d.label, nr.drafts === d.id, (cx) => set({ drafts: d.id }, cx), d.tip))),
     nr.drafts === "direct" && div().text_size(11).text_color(t.dim).child("Posted in your name at once. Not remembered as this folder's default."));
-  // Only a choice when more than one is installed; with one (or none found) it is that, unsaid.
-  const agentRow = nr.agents.length > 1 && field(t, "Agent", h_flex().gap(6).flex_wrap().children(AGENTS.filter((a) => nr.agents.includes(a.id))
+  // Shown whenever the machine has an agent, a lone one too, so switching machine never makes it vanish;
+  // with none found there is no row and Claude Code is used. While asked, it shows the last answer.
+  const agentRow = nr.agents.length >= 1 && field(t, "Agent", h_flex().gap(6).flex_wrap().children(AGENTS.filter((a) => nr.agents.includes(a.id))
     .map((a) => pill(t, `nr-a-${a.id}`, a.label, nr.agent === a.id, (cx) => { nr.agent = a.id; setProfile(nr); set({}, cx); }, a.tip))));
   // The line checked as it is typed: the first role it can't use, and the models that match it, one click each.
   const parsed = captain ? null : parseProfile(nr.profile.value(), prefillProfile(nr.prefs, nr.kind, nr.agent));

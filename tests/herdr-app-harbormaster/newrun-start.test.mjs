@@ -221,15 +221,27 @@ test("a review's prompt from the dialog carries only the reviewer and autonomy",
   assert.equal(profileText(prefillProfile(view.nr.prefs, "review", "claude")), "reviewer=opus autonomy=L1");
 });
 
-// With more than one agent installed the dialog offers them; the one picked is what starts.
-test("Agent: found on the login shell's PATH, a row only when more than one, and the pick is the --kind", async () => {
+// A machine with only Claude Code still shows the Agent row, its one chip picked, so it never vanishes.
+test("Agent: one installed agent still shows the Agent row", () => {
+  const view = dialog(noSpace);
+  view.nr.agents = ["claude"];
+  view.nr.agent = "claude";
+  const chip = find(newRunView(view, T), "nr-a-claude");
+  assert.ok(chip, "the lone Claude Code chip is shown");
+  assert.equal(find(newRunView(view, T), "nr-a-pi"), null, "only the installed one");
+  view.nr.agents = [];
+  assert.equal(find(newRunView(view, T), "nr-a-claude"), null, "none found: no row");
+});
+
+// The installed agents are offered as chips; the one picked is what starts.
+test("Agent: found on the login shell's PATH, offered as a row, and the pick is the --kind", async () => {
   const base = globalThis.__herdrExec;
   let installed = "claude\n";
   globalThis.__herdrExec = async (cmd, args) => (cmd === "sh" && args[1].includes("__PATH__") ? { code: 0, stdout: installed, stderr: "" } : base(cmd, args));
   const open = async () => { const v = dialog(noSpace); v.nr.agents = await installedAgents(); v.nr.agent = "claude"; return v; };
   let view = await open();
   assert.deepEqual(view.nr.agents, ["claude"]);
-  assert.equal(find(newRunView(view, T), "nr-a-claude"), null, "one agent: no choice");
+  assert.ok(find(newRunView(view, T), "nr-a-claude"), "one agent: still shown");
   installed = "pi\nbash: no job control\nclaude\n";
   view = await open();
   assert.deepEqual(view.nr.agents, ["claude", "pi"], "in the dialog's order, noise ignored");
