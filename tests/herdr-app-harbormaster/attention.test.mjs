@@ -508,6 +508,37 @@ test("a PR read that found nothing new is not written; its read time still keeps
 
 // ---- no merge while work is planned ----
 
+test("PRs at different steps each need you: one approved, one with nobody asked to review", () => {
+  const fin = run({ phase: "finished", prs: [{ url: "u1" }, { url: "u2" }] });
+  const approved = pr({ approvedBy: ["anna"], reviewedAt: ago(5) });
+  const unasked = pr({ number: 43, url: "u2" });
+  const a = settled(fin, [approved, unasked], { flow: "peer" });
+  assert.equal(a.group, "needs");
+  assert.deepEqual(a.reasons.map((r) => r.key), ["approved — merge", "request review"]);
+  assert.equal(a.reasons[1].text, "request review");
+  // A PR another reviewer is asked on waits on them, and the approval with it (the next test).
+  const asked = settled(fin, [approved, pr({ number: 43, url: "u2", requested: ["bo"] })], { flow: "peer" });
+  assert.deepEqual(asked.reasons.map((r) => r.key), ["waiting-for"]);
+  // The open plan holds the request back, not the approval.
+  const open = run({ prs: fin.prs, tasks: [{ id: "t1", state: "implementing" }], planned: 2 });
+  assert.deepEqual(settled(open, [approved, unasked], { flow: "peer" }).reasons.map((r) => r.key), ["approved — merge"]);
+});
+
+test("an approved PR waits while another PR of the run waits on its reviewer: Waiting on others", () => {
+  const fin = run({ phase: "finished", prs: [{ url: "u1" }, { url: "u2" }] });
+  const approved = pr({ approvedBy: ["anna"], reviewedAt: ago(5) });
+  const waiting = pr({ number: 43, url: "u2", requested: ["bo"] });
+  const a = settled(fin, [approved, waiting], { flow: "peer" });
+  assert.equal(a.group, "waiting");
+  assert.deepEqual(a.reasons.map((r) => [r.key, r.text]), [["waiting-for", "review from bo"]]);
+  // Once bo approves too, both PRs are the user's to merge.
+  const both = settled(fin, [approved, pr({ number: 43, url: "u2", approvedBy: ["bo"], reviewedAt: ago(1) })], { flow: "peer" });
+  assert.deepEqual([both.group, both.reasons.map((r) => r.key), both.next.same], ["needs", ["approved — merge"], 2]);
+  // An approval with comments to address still needs the user meanwhile.
+  const said = settled(fin, [pr({ approvedBy: ["anna"], reviewedAt: ago(5), comments: { count: 2, unresolved: 2 } }), waiting], { flow: "peer" });
+  assert.equal(said.group, "needs");
+});
+
 test("a run with planned tasks left is not told to review proof or request a review until its plan is done", () => {
   const open = run({ tasks: [{ id: "t1", state: "done" }, { id: "t2", state: "implementing" }], planned: 3 });
   const a = settled(open, [pr()]);

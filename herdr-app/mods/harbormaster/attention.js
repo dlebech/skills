@@ -202,6 +202,21 @@ export function nextStep(prs, flow) {
   return { label: top.s.label, rank: top.s.rank, who, count: (prs ?? []).length, same: same.length, pr: top.pr, prs: list, comments, draft: list.some((p) => p.state === "DRAFT") };
 }
 
+// The steps of the run's PRs that `next` leaves out (PRs at another step than its most urgent
+// one, say an approved PR beside one nobody was asked to review), each as nextStep gives it, most
+// urgent first; [] when every PR shares the step. The PRs `next` set aside (`asked`) are left out.
+export function otherSteps(prs, flow, next) {
+  if (!next) return [];
+  const taken = new Set([...(next.prs ?? []), ...(next.asked ?? [])]);
+  const out = [];
+  let rest = (prs ?? []).filter((p) => !taken.has(p));
+  for (let s = nextStep(rest, flow); s; s = nextStep(rest, flow)) {
+    out.push(s);
+    rest = rest.filter((p) => !s.prs.includes(p));
+  }
+  return out;
+}
+
 // nextStep with the PRs whose comments are being handled (`asked`: a Set of PR URLs) set aside
 // while the others wait on you: {next, partial}. With some, not all, of an approval's or change
 // request's PRs asked, the step is recomputed over the rest (its counts and words follow) and
@@ -490,7 +505,16 @@ export function assess(run, { related = null, orch = null, working = false, pr =
     return out("cant", { cantTell: true, why: pr?.why ?? null, reasons: [{ key: "cant-tell", text: "can't tell", since: null }] });
   }
   // PRs whose comments are being handled leave the step while the others wait on you (nextStepAsking).
-  const { next, partial } = nextStepAsking(prs, flow, askedPrs);
+  const asking = nextStepAsking(prs, flow, askedPrs);
+  const { partial } = asking;
+  let next = asking.next;
+  // A plain approval waits while another PR of the run still waits on its reviewer: the run's PRs
+  // go in together, so it is the reviewer's turn, and the run waits on them ("review from bo").
+  // Its merge comes back once that review is in. An approval with comments to address still needs you.
+  const others = otherSteps(prs, flow, next);
+  const reviewWait = others.find((s) => s.label === "review from");
+  const mergeWaits = !partial && next?.label === "approved — merge" && !hasComments(next.comments) && Boolean(reviewWait);
+  if (mergeWaits) next = reviewWait;
   const ci = ciState(prs);
   judgeWait = reasons.some((x) => x.key === "question" || x.key === "gone" || x.key === "idle-ask") || (!working && ci.state !== "running");
   // The user's mark holds while the step and its PRs are as they were when it was set.
@@ -544,6 +568,16 @@ export function assess(run, { related = null, orch = null, working = false, pr =
       base.markReady = clear && Boolean(next.draft);
       const opts = { red: ci.state === "red", failed: Boolean(proofFailed), plan: base.planOpen, ready: base.ready, markReady: base.markReady, changes: base.changesAsked && next.label === "review proof → merge" };
       reasons.push({ key: next.label, text: nextStepText(next, opts), short: nextStepText(next, { ...opts, comments: false }), since: reviewed ?? settled });
+    }
+    // The run's other PRs, at a step of their own that needs you too, each a reason of its own
+    // (its `step`, for the box): one PR's approval does not hide another one nobody was asked to review.
+    for (const s of otherSteps(prs, flow, next)) {
+      if (!NEEDS_LABELS.has(s.label) || heldByPlan(run, s) || reasons.some((x) => x.key === s.label)) continue;
+      if (mergeWaits && s.label === "approved — merge") continue;
+      const at = s.label === "changes requested" || s.label === "approved — merge" ? s.pr.reviewedAt ?? null : null;
+      const plan = s.label === "approved — merge" && planOpen(run);
+      const opts = { red: ci.state === "red", failed: Boolean(proofFailed), plan };
+      reasons.push({ key: s.label, text: nextStepText(s, opts), short: nextStepText(s, { ...opts, comments: false }), since: at ?? settled, step: s, planOpen: plan });
     }
   }
   // A finished run with no PR (a review or an exploration) leaves a report: reading it and
