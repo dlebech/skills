@@ -201,6 +201,7 @@ test("AC1 the machine chips: this computer and each available machine; none with
   assert.deepEqual(machineChips([]), [], "no other machine: no row");
   assert.deepEqual(machineChips([{ name: "old", layout: "unavailable" }]), [], "only unavailable ones: no row");
   assert.deepEqual(machineChips([], "desk"), [null, "desk"], "a machine asked for keeps its chip");
+  assert.deepEqual(machineChips([{ name: "desk" }, { name: "box", layout: "unavailable" }], "box"), [null, "desk"], "an unavailable machine asked for gets no chip");
 });
 
 test("AC2 the machine on open: the prefilled folder's, else the focused space's, else this computer", () => {

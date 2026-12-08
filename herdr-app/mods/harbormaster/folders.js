@@ -68,6 +68,11 @@ export function spaceAt(folder, spaces, panes, machine = null) {
   return (here.find((s) => trim(String(s.folder || "")) === want) ?? here[0])?.id ?? null;
 }
 
+// The key a folder's drafts mode and recents are remembered under: the folder on this machine,
+// "<machine>:<folder>" on another (the same path there is another checkout). recentKey reads it
+// back; each machine's recents are its own.
+export const draftsKey = (folder, machine) => (machine && folder ? `${machine}:${folder}` : folder);
+
 // A remembered recent (`.newrun.json`'s `folders`) as {machine, folder}: a plain path is this
 // machine's, "<machine>:<path>" another's (as draftsKey writes it). Null for anything else.
 export function recentKey(key) {
@@ -101,10 +106,11 @@ export function listFolders({ spaces, recents, machine = null }) {
 // The machines the dialog offers as chips: this one (null) and every other machine Herdr has that
 // answers (`machines()` without the unavailable ones), by name. None (no chip row) with no other
 // machine. `selected`, when another machine not in the list (asked for by a Review button), is
-// added so the chosen machine always has its chip.
+// added so the chosen machine always has its chip, unless Herdr lists it as unavailable.
 export function machineChips(list = [], selected = null) {
   const names = [...new Set(list.filter((m) => m?.name && m.layout !== "unavailable").map((m) => m.name))];
-  if (selected && !names.includes(selected)) names.push(selected);
+  const gone = list.some((m) => m?.name === selected && m.layout === "unavailable");
+  if (selected && !names.includes(selected) && !gone) names.push(selected);
   return names.length ? [null, ...names] : [];
 }
 

@@ -49,7 +49,7 @@ function clickStart(view) {
 let rejections, execs;
 const onRejection = (e) => rejections.push(e);
 beforeEach(() => {
-  rejections = []; execs = []; globalThis.__herdrClosed = null;
+  rejections = []; execs = []; globalThis.__herdrClosed = null; delete globalThis.__herdrMachines;
   process.removeListener("unhandledRejection", onRejection);
   process.on("unhandledRejection", onRejection);
   globalThis.__herdrExec = async (cmd, args, opts) => {
@@ -290,13 +290,13 @@ test("a Review of this machine's checkout never lands on another machine's folde
 
 // ---- the machine chips (spec Part A) ----
 
-// A dialog opened with these other machines (Herdr's machines()) and props.
+// A dialog opened with these other machines (Herdr's machines(), kept for its draws: the chips are
+// recomputed on each; beforeEach clears them) and props.
 function machineDialog(ms, extra = {}) {
   globalThis.__herdrMachines = ms;
   globalThis.__herdrProps = { role: "newrun", kind: "describe", overlay: "ov1", ...extra };
   const view = {};
   initNewRun(view, callCx());
-  delete globalThis.__herdrMachines;
   return view;
 }
 
@@ -377,9 +377,9 @@ test("AC4 scanArgs: same find on another machine, 10 s there, 4 s here, cached p
 });
 
 test("AC5 the input shows only the path: no machine name, ~ against the chosen machine's home", async () => {
-  const { shownText } = await import("../../herdr-app/mods/harbormaster/newrun.js");
-  assert.equal(shownText({ folder: "/home/d/api", machine: "desk" }, "/home/d"), "~/api");
-  assert.equal(shownText({ folder: "/srv/x", machine: "desk" }, "/home/d"), "/srv/x");
+  const { tilde } = await import("../../herdr-app/mods/harbormaster/folders.js");
+  assert.equal(tilde("/home/d/api", "/home/d"), "~/api");
+  assert.equal(tilde("/srv/x", "/home/d"), "/srv/x");
 });
 
 test("AC7 a run started on another machine is remembered as that machine's recent", async () => {
@@ -427,4 +427,175 @@ test("AC2 on open the prefilled folder is chosen at once, here and on desk, and 
     assert.equal(nr.agentsPending, false);
   }
   delete globalThis.__herdrExec; delete globalThis.__herdrRead;
+});
+
+// ---- a repo= key without machine= (final review finding 1) ----
+
+// Opens the dialog for real (not checking) with prefs recents `folders` and props, and lets it list.
+async function openedWith(folders, extra) {
+  globalThis.__herdrRead = async () => JSON.stringify({ folders });
+  globalThis.__herdrExec = (cmd, args) => {
+    const script = args[1] ?? "";
+    if (script.includes("-maxdepth")) return new Promise(() => {});
+    if (script === 'printf %s "$HOME"') return Promise.resolve({ code: 0, stdout: "/home/d", stderr: "" });
+    if (script.includes("HERDR_ORCHESTRATION_ROOT")) return Promise.resolve({ code: 0, stdout: "/runs", stderr: "" });
+    return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+  };
+  globalThis.__herdrChecking = false;
+  globalThis.__herdrMachines = [{ name: "desk" }, { name: "box" }];
+  globalThis.__herdrProps = { role: "newrun", kind: "describe", overlay: "ov1", ...extra };
+  const view = {};
+  try {
+    initNewRun(view, callCx());
+    await settle();
+  } finally { globalThis.__herdrChecking = undefined; delete globalThis.__herdrMachines; delete globalThis.__herdrExec; delete globalThis.__herdrRead; }
+  return view.nr;
+}
+
+test("repo= without machine= opens on the machine that has it, this computer first, and guesses no other folder", async () => {
+  let nr = await openedWith(["/home/u/notes", "box:/home/d/x", "desk:/home/d/projects/skills"], { repo: "skills" });
+  assert.equal(nr.machine, "desk", "found only on desk: opens on desk");
+  assert.equal(nr.folder?.folder, "/home/d/projects/skills");
+  assert.equal(nr.where.value(), "~/projects/skills");
+  nr = await openedWith(["desk:/home/d/projects/skills", "/home/u/projects/skills"], { repo: "skills" });
+  assert.equal(nr.machine, null, "on this computer too: this computer wins");
+  assert.equal(nr.folder?.folder, "/home/u/projects/skills");
+  nr = await openedWith(["/home/u/notes", "desk:/home/d/api"], { repo: "skills" });
+  assert.equal(nr.folder, null, "found nowhere: the folder is left empty, not the first listed");
+  assert.equal(nr.where.value(), "");
+  nr = await openedWith(["desk:/home/d/projects/skills"], { repo: "skills", machine: null });
+  assert.equal(nr.machine, null, "machine=here keeps this computer");
+  assert.equal(nr.folder, null, "and does not take desk's folder of that name");
+});
+
+test("repoMachine: this computer first, then the other machines in order, undefined for none", async () => {
+  const { repoMachine } = await import("../../herdr-app/mods/harbormaster/newrun.js");
+  const on = { desk: [{ folder: "/a/skills", machine: "desk" }], box: [{ folder: "/b/skills", machine: "box" }] };
+  const entriesOn = (m) => on[m ?? "here"] ?? [];
+  assert.equal(repoMachine("skills", entriesOn, [null, "desk", "box"]), "desk");
+  on.here = [{ folder: "/h/skills", machine: null }];
+  assert.equal(repoMachine("skills", entriesOn, [null, "desk", "box"]), null);
+  assert.equal(repoMachine("/b/skills", entriesOn, [null, "desk", "box"]), "box");
+  assert.equal(repoMachine("nope", entriesOn, [null, "desk", "box"]), undefined);
+});
+
+// ---- final review nice-to-haves 2-5 and 9 ----
+
+// An exec that answers per script: another machine's `home` (a value, or a promise to hold it) and
+// runs root (never, with `hang`), agents, `[ -d ]` for `folders`; records each call as {script, args, on}.
+function remote(calls, { home: h = "/home/d", folders = [], hang = false } = {}) {
+  return (cmd, args, opts) => {
+    const script = args[1] ?? "";
+    calls.push({ script, args, on: opts?.on ?? null });
+    if (script.includes("-maxdepth")) return new Promise(() => {});
+    if (script === 'printf %s "$HOME"') return Promise.resolve(h).then((v) => (v ? { code: 0, stdout: v, stderr: "" } : { code: 1, stdout: "", stderr: "" }));
+    if (script.includes("HERDR_ORCHESTRATION_ROOT")) return hang && opts?.on ? new Promise(() => {}) : Promise.resolve({ code: 0, stdout: "/runs", stderr: "" });
+    if (script.includes("[ -d")) return Promise.resolve({ code: folders.includes(args[3]) ? 0 : 1, stdout: "", stderr: "" });
+    if (script.includes("__PATH__") && !script.includes('"$1" "$2"')) return Promise.resolve({ code: 0, stdout: "claude\n", stderr: "" });
+    return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+  };
+}
+
+test("finding 2: a machine that is slow to answer still lists its spaces and recents at once, and its agents are asked meanwhile", async () => {
+  const calls = [];
+  globalThis.__herdrRead = async () => JSON.stringify({ folders: ["slow:/home/s/api", "/home/u/notes"] });
+  globalThis.__herdrExec = remote(calls, { home: new Promise(() => {}), hang: true }); // slow's home and runs never answer
+  globalThis.__herdrChecking = false;
+  globalThis.__herdrMachines = [{ name: "slow" }];
+  globalThis.__herdrProps = { role: "newrun", kind: "review", input: "7", repo: "/home/s/api", machine: "slow", overlay: "ov1" };
+  const view = {};
+  try { initNewRun(view, callCx()); await settle(); } finally { globalThis.__herdrChecking = undefined; }
+  const nr = view.nr;
+  assert.deepEqual(nr.entries.map((e) => [e.folder, e.machine]), [["/home/s/api", "slow"]], "slow's recents, listed without waiting");
+  assert.equal(nr.folder?.folder, "/home/s/api", "the asked folder chosen without waiting");
+  assert.ok(calls.some((c) => c.script.includes("__PATH__") && c.on === "slow"), "slow's agents asked while its home has not answered");
+  assert.deepEqual(nr.agents, ["claude"]);
+  delete globalThis.__herdrExec; delete globalThis.__herdrRead;
+});
+
+test("finding 3: a Review for an unavailable machine opens on this computer, says so, and picks no folder", async () => {
+  const view = machineDialog([{ name: "desk" }, { name: "box", layout: "unavailable" }], { repo: "/home/d/api", machine: "box", kind: "review" });
+  assert.equal(view.nr.machine, null);
+  const ui = newRunView(view, T);
+  assert.equal(find(ui, "nr-on-box"), null, "no chip for box");
+  assert.match(JSON.stringify(find(ui, "nr-machine-note")), /box is not reachable/);
+  // for real: this computer's recent of the same path is not taken for box's checkout
+  globalThis.__herdrRead = async () => JSON.stringify({ folders: ["/home/d/api"] });
+  globalThis.__herdrExec = remote([]);
+  globalThis.__herdrChecking = false;
+  const real = {};
+  try { initNewRun(real, callCx()); await settle(); } finally { globalThis.__herdrChecking = undefined; }
+  assert.equal(real.nr.folder, null, "no folder guessed");
+  delete globalThis.__herdrExec; delete globalThis.__herdrRead;
+});
+
+test("finding 4: the chips follow Herdr's machines on each draw, and a machine that drops or does not answer is said so", async () => {
+  const view = machineDialog([{ name: "desk" }]);
+  globalThis.__herdrMachines = [{ name: "desk" }, { name: "box" }];
+  assert.ok(find(newRunView(view, T), "nr-on-box"), "a machine that connects gets its chip");
+  view.nr.machine = "desk";
+  globalThis.__herdrMachines = [{ name: "desk", layout: "unavailable" }, { name: "box" }];
+  let ui = newRunView(view, T);
+  assert.equal(find(ui, "nr-on-desk"), null, "a machine that drops loses its chip");
+  assert.match(JSON.stringify(find(ui, "nr-machine-note")), /desk is not reachable now/);
+  // chosen by a click, the machine does not answer: said so
+  globalThis.__herdrMachines = [{ name: "desk" }, { name: "mute" }];
+  globalThis.__herdrExec = remote([], { home: "" });
+  globalThis.__herdrChecking = false;
+  try {
+    const cx = callCx();
+    find(newRunView(view, T), "nr-on-mute").click({}, cx);
+    await Promise.all(cx.tasks.map((t) => t.p)); await settle();
+  } finally { globalThis.__herdrChecking = undefined; }
+  ui = newRunView(view, T);
+  assert.match(JSON.stringify(find(ui, "nr-machine-note")), /mute did not answer/);
+  delete globalThis.__herdrExec;
+});
+
+test("finding 5: a ~ path typed before the machine's home is known is checked once it is", async () => {
+  const calls = [];
+  let answer;
+  const homeLater = new Promise((r) => { answer = r; });
+  const view = machineDialog([{ name: "far" }]);
+  globalThis.__herdrExec = remote(calls, { home: homeLater, folders: ["/home/f/x"] });
+  globalThis.__herdrChecking = false;
+  const nr = view.nr;
+  try {
+    const cx = callCx();
+    find(newRunView(view, T), "nr-on-far").click({}, cx);
+    assert.equal(nr.home, "", "far's home not known yet");
+    nr.where.set_value("~/x");
+    const tcx = callCx();
+    nr.where.handlers.change({}, tcx);
+    await settle();
+    assert.ok(!calls.some((c) => c.script.includes("[ -d")), "not checked without the home");
+    answer("/home/f");
+    await settle();
+  } finally { globalThis.__herdrChecking = undefined; }
+  const check = calls.find((c) => c.script.includes("[ -d"));
+  assert.ok(check, "checked once the home answered");
+  assert.equal(check.args[3], "/home/f/x");
+  assert.equal(check.on, "far");
+  assert.equal(nr.typedDir?.folder, "/home/f/x");
+  delete globalThis.__herdrExec;
+});
+
+test("AC4 a typed ~ path is checked on the chosen machine, against that machine's home", async () => {
+  const calls = [];
+  const view = machineDialog([{ name: "desk" }], { machine: "desk" });
+  const nr = view.nr;
+  nr.home = "/home/d";
+  globalThis.__herdrExec = remote(calls, { folders: ["/home/d/x"] });
+  globalThis.__herdrChecking = false;
+  try {
+    nr.where.set_value("~/x");
+    nr.where.handlers.change({}, callCx());
+    await settle();
+  } finally { globalThis.__herdrChecking = undefined; }
+  const check = calls.find((c) => c.script.includes("[ -d"));
+  assert.ok(check, "the [ -d ] check ran");
+  assert.equal(check.on, "desk", "on desk");
+  assert.equal(check.args[3], "/home/d/x", "with desk's home for ~");
+  assert.deepEqual([nr.typedDir?.folder, nr.typedDir?.machine], ["/home/d/x", "desk"]);
+  delete globalThis.__herdrExec;
 });

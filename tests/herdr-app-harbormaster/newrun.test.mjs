@@ -84,6 +84,8 @@ test("the new-run command's arguments", () => {
   assert.deepEqual(newRunArgs("repo=skills kind=review input=https://github.com/o/r/pull/3"), { repo: "skills", kind: "review", input: "https://github.com/o/r/pull/3" });
   assert.deepEqual(newRunArgs("input=add a thing"), { input: "add a thing" });
   assert.deepEqual(newRunArgs("kind=review repo=skills input=7 autonomy=L1"), { kind: "review", repo: "skills", input: "7 autonomy=L1" });
+  assert.deepEqual(newRunArgs("repo=skills machine=desk"), { repo: "skills", machine: "desk" });
+  assert.deepEqual(newRunArgs("machine=here repo=skills"), { machine: null, repo: "skills" });
 });
 
 const GH = JSON.stringify([

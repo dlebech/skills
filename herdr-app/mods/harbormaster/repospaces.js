@@ -15,7 +15,7 @@ export function ownerRepo(url) {
 }
 
 // `on`: the machine (a space's `machine`), null for this one.
-const sh = (script, args = [], on = null) => exec("sh", ["-c", script, "_", ...args], { timeout: 5000, ...(on ? { on } : {}) });
+const sh = (script, args = [], on = null, timeout = 5000) => exec("sh", ["-c", script, "_", ...args], { timeout, ...(on ? { on } : {}) });
 const base = (p) => p.replace(/\/+$/, "").split("/").at(-1);
 
 // "<machine>\n<cwd>" → {root, kind, origin} | null; a folder's repository rarely changes. The same
@@ -129,10 +129,12 @@ export async function runFolders(root, on = null) {
 
 // A machine's home folder: Herdr's for this one, else asked of that machine once (a home does not move).
 const homes = new Map();
+// The home known now, without asking: this one's, another machine's once it has answered, else "".
+export const knownHome = (on = null) => (on ? homes.get(on) ?? "" : home());
 export async function machineHome(on = null) {
   if (!on) return home();
   if (homes.has(on)) return homes.get(on);
-  const r = await exec("sh", ["-c", 'printf %s "$HOME"'], { timeout: 10000, on }).catch(() => null);
+  const r = await sh('printf %s "$HOME"', [], on, 10000).catch(() => null);
   const h = r?.code === 0 && String(r.stdout).startsWith("/") ? String(r.stdout).replace(/\/+$/, "") || "/" : "";
   if (h) homes.set(on, h); // no answer is asked again next time
   return h;

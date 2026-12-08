@@ -294,12 +294,12 @@ export const draftsFor = (prefs, repo) => (["herdr", "pending"].includes(prefs?.
 
 // The prefs after a start. A review never touches the feature profile (its preset is not the user's
 // habit); its own reviewer and autonomy are kept apart, per agent. "direct" is never remembered, and leaves what the repository had.
-// The folder goes first in the recents (newest first, each once, at most RECENT_MAX).
+// The folder goes first in the recents (newest first, each once, at most RECENT_MAX per machine).
 // The agent is remembered from any run's start; the profile under that agent.
 // Another machine's folder is a recent too, as "<machine>:<folder>" (draftsKey): recentFolders reads
-// each machine's back for it. `recent` false leaves the recents as they were.
-export function remember(prefs, { kind, profile, repo, drafts, agent = "claude", recent = true }) {
-  const folders = recent ? capPerMachine([repo, ...(prefs?.folders ?? []).filter((f) => f !== repo)]) : [...(prefs?.folders ?? [])];
+// each machine's back for it.
+export function remember(prefs, { kind, profile, repo, drafts, agent = "claude" }) {
+  const folders = capPerMachine([repo, ...(prefs?.folders ?? []).filter((f) => f !== repo)]);
   const next = { profile: prefs?.profile ?? null, profiles: { ...(prefs?.profiles ?? {}) }, reviewProfiles: { ...(prefs?.reviewProfiles ?? {}) }, agent: prefs?.agent ?? null, drafts: { ...(prefs?.drafts ?? {}) }, folders };
   if (kind === "captain") return next; // only the folder is remembered
   next.agent = agent;
