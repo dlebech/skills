@@ -129,6 +129,18 @@ test("request review with several PRs: a row per PR, the caveat's button on the 
   assert.equal(it.caveat, "AI review is 1 commit behind.");
 });
 
+test("one PR approved, the other with nobody asked: Merge for the first, Request review for the second", () => {
+  const approved = pr({ approvedBy: ["kim"], reviewedAt: ago(5) });
+  const unasked = pr({ number: 43, url: "https://github.com/o/skills/pull/43" });
+  const its = items(run({ phase: "finished", prs: [{ url: "u1" }, { url: "u2" }] }), [approved, unasked], { flow: "peer" });
+  assert.deepEqual(its.map((x) => x.line), ["Merge #42 · approved by kim 5m ago", "Ask a peer to review #43"]);
+  assert.deepEqual(its[0].actions, [{ kind: "open", label: "Merge #42 on GitHub", url: approved.url, primary: true }]);
+  assert.deepEqual(its[1].actions, [
+    { kind: "request-review", label: "Request review", pr: unasked, primary: true },
+    { kind: "open", label: "Open #43", url: unasked.url, quiet: true },
+  ]);
+});
+
 test("the AI-review caveat: behind with a count, behind without, none on a finished run with claims", () => {
   const at = (ctx, r = run()) => items(r, [pr()], { flow: "peer" }, ctx)[0];
   const behind = at({ reviewed: { kind: "behind", behind: 2, sha: "abc" }, claims: true });

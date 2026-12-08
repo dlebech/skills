@@ -140,7 +140,8 @@ function readyItem(a, ctx, prs) {
 // PR it is about, when the box draws a row of buttons per PR).
 function reasonItem(r, a, ctx) {
   const { run, now, proof, reports = [], blocked = null } = ctx;
-  const next = a.next;
+  // A reason of one of the run's other PRs (attention.js otherSteps) carries its own step.
+  const next = r.step ?? a.next;
   const same = next?.prs ?? [];
   switch (r.key) {
     case "question": {
@@ -187,7 +188,7 @@ function reasonItem(r, a, ctx) {
       const by = who.length ? ` by ${andList(who)}` : "";
       // The comments come before the merge: address them, then merge. While the run's own plan is
       // open (a.planOpen) the reviewer's approval stands but there is nothing to merge yet.
-      const plan = a.planOpen;
+      const plan = r.step ? Boolean(r.planOpen) : a.planOpen;
       const tasks = plan ? taskCounts(run ?? {}) : null;
       const line = hasComments(next?.comments)
         ? `Approved${by}${ago(at, now)} with ${commentsText(next.comments)} on ${prsText(same)}: address them${plan ? "" : ", then merge"}`
