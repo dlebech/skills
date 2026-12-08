@@ -29,14 +29,15 @@ export function flowArgs(arg) {
 }
 
 // "repo=skills kind=review input=123" → {repo, kind, input}; keys in any order, input= takes the rest
-// (so it may hold spaces and other key=value text).
+// (so it may hold spaces and other key=value text). machine=<name> picks that machine (machine=here:
+// this computer); without it a repo= is looked for on this computer first, then on the others.
 export function newRunArgs(arg) {
   const out = {};
   let rest = String(arg).trim();
-  for (let m; (m = /^(repo|kind|input)=(.*)$/s.exec(rest));) {
+  for (let m; (m = /^(repo|kind|input|machine)=(.*)$/s.exec(rest));) {
     if (m[1] === "input") { out.input = m[2]; break; }
     const [, v = "", tail = ""] = /^(\S*)\s*(.*)$/s.exec(m[2]);
-    if (v) out[m[1]] = v;
+    if (v) out[m[1]] = m[1] === "machine" && v === "here" ? null : v;
     rest = tail;
   }
   return out;

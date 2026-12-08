@@ -3,7 +3,7 @@
 // choices. Pure, so the tests drive it; newrun.js does the exec and the drawing.
 
 import { captainOf } from "./live.js";
-import { RECENT_MAX } from "./folders.js";
+import { RECENT_MAX, recentKey } from "./folders.js";
 
 export const KINDS = [
   { id: "issue", label: "Issue(s)", hint: "Issue numbers or URLs", example: "12 14 or a GitHub issue URL" },
@@ -282,17 +282,24 @@ export function parsePrefs(text) {
   } catch { return { profile: null, profiles: {}, reviewProfiles: {}, agent: null, drafts: {}, folders: [] }; }
 }
 
+// The recents with at most RECENT_MAX of each machine's (recentKey), in order: runs on one machine
+// never push another's out.
+const capPerMachine = (folders) => {
+  const n = new Map();
+  return folders.filter((f) => { const m = recentKey(f)?.machine ?? ""; n.set(m, (n.get(m) ?? 0) + 1); return n.get(m) <= RECENT_MAX; });
+};
+
 // The review-drafts mode a repository starts with: its remembered one, never "direct".
 export const draftsFor = (prefs, repo) => (["herdr", "pending"].includes(prefs?.drafts?.[repo]) ? prefs.drafts[repo] : "herdr");
 
 // The prefs after a start. A review never touches the feature profile (its preset is not the user's
 // habit); its own reviewer and autonomy are kept apart, per agent. "direct" is never remembered, and leaves what the repository had.
-// The folder goes first in the recents (newest first, each once, at most RECENT_MAX).
+// The folder goes first in the recents (newest first, each once, at most RECENT_MAX per machine).
 // The agent is remembered from any run's start; the profile under that agent.
-// `recent` false (a folder on another machine, `repo` being "<machine>:<folder>"): the recents,
-// which are this machine's folders, are left as they were.
-export function remember(prefs, { kind, profile, repo, drafts, agent = "claude", recent = true }) {
-  const folders = recent ? [repo, ...(prefs?.folders ?? []).filter((f) => f !== repo)].slice(0, RECENT_MAX) : [...(prefs?.folders ?? [])];
+// Another machine's folder is a recent too, as "<machine>:<folder>" (draftsKey): recentFolders reads
+// each machine's back for it.
+export function remember(prefs, { kind, profile, repo, drafts, agent = "claude" }) {
+  const folders = capPerMachine([repo, ...(prefs?.folders ?? []).filter((f) => f !== repo)]);
   const next = { profile: prefs?.profile ?? null, profiles: { ...(prefs?.profiles ?? {}) }, reviewProfiles: { ...(prefs?.reviewProfiles ?? {}) }, agent: prefs?.agent ?? null, drafts: { ...(prefs?.drafts ?? {}) }, folders };
   if (kind === "captain") return next; // only the folder is remembered
   next.agent = agent;

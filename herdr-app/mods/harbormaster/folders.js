@@ -68,21 +68,57 @@ export function spaceAt(folder, spaces, panes, machine = null) {
   return (here.find((s) => trim(String(s.folder || "")) === want) ?? here[0])?.id ?? null;
 }
 
-// The folders runs were started in or have: the dialog's own history first (newest first), then
-// the run directories' `folder`s; no duplicates, RECENT_MAX in all (`runFolders` newest run first).
-export function recentFolders(history = [], runFolders = []) {
+// The key a folder's drafts mode and recents are remembered under: the folder on this machine,
+// "<machine>:<folder>" on another (the same path there is another checkout). recentKey reads it
+// back; each machine's recents are its own.
+export const draftsKey = (folder, machine) => (machine && folder ? `${machine}:${folder}` : folder);
+
+// A remembered recent (`.newrun.json`'s `folders`) as {machine, folder}: a plain path is this
+// machine's, "<machine>:<path>" another's (as draftsKey writes it). Null for anything else.
+export function recentKey(key) {
+  const k = String(key ?? "");
+  if (k.startsWith("/")) return { machine: null, folder: k };
+  const m = /^([^/:]+):(\/.*)$/.exec(k);
+  return m ? { machine: m[1], folder: m[2] } : null;
+}
+
+// The folders runs were started in or have, on `machine` (null: this one): the dialog's own history
+// first (newest first; only that machine's), then that machine's run directories' `folder`s; no
+// duplicates, RECENT_MAX in all (`runFolders` newest run first).
+export function recentFolders(history = [], runFolders = [], machine = null) {
   const out = [];
-  for (const f of [...history, ...runFolders]) {
+  const mine = history.map(recentKey).filter((r) => r && r.machine === (machine ?? null)).map((r) => r.folder);
+  for (const f of [...mine, ...runFolders]) {
     const t = typeof f === "string" && f ? trim(f) : null;
     if (t && !out.includes(t)) out.push(t);
   }
   return out.slice(0, RECENT_MAX);
 }
 
-// What the dialog shows with nothing typed: the spaces, then the recents that have no space.
-export function listFolders({ spaces, recents }) {
-  const have = new Set(spaces.filter((s) => !s.machine).map((s) => s.folder));
-  return [...spaces, ...recents.filter((f) => !have.has(f)).map((folder) => ({ folder, name: base(folder), space: null, machine: null, recent: true }))];
+// What the dialog shows with nothing typed, for `machine` (null: this one): its spaces, then its
+// recents that have no space. Another machine's spaces are not listed.
+export function listFolders({ spaces, recents, machine = null }) {
+  const here = spaces.filter((s) => (s.machine ?? null) === (machine ?? null));
+  const have = new Set(here.map((s) => s.folder));
+  return [...here, ...recents.filter((f) => !have.has(f)).map((folder) => ({ folder, name: base(folder), space: null, machine: machine ?? null, recent: true }))];
+}
+
+// The machines the dialog offers as chips: this one (null) and every other machine Herdr has that
+// answers (`machines()` without the unavailable ones), by name. None (no chip row) with no other
+// machine. `selected`, when another machine not in the list (asked for by a Review button), is
+// added so the chosen machine always has its chip, unless Herdr lists it as unavailable.
+export function machineChips(list = [], selected = null) {
+  const names = [...new Set(list.filter((m) => m?.name && m.layout !== "unavailable").map((m) => m.name))];
+  const gone = list.some((m) => m?.name === selected && m.layout === "unavailable");
+  if (selected && !names.includes(selected) && !gone) names.push(selected);
+  return names.length ? [null, ...names] : [];
+}
+
+// The machine the dialog opens on: the one asked for (`asked`, a prefilled folder's; undefined when
+// none), else the focused space's when it is offered, else this one (null).
+export function pickMachine(asked, focusedMachine, chips = []) {
+  if (asked !== undefined) return asked ?? null;
+  return focusedMachine && chips.includes(focusedMachine) ? focusedMachine : null;
 }
 
 // How well `query` matches `text`, 0 for no match: whole name > prefix > word start > inside >
@@ -102,37 +138,6 @@ export function fuzzyScore(query, text) {
     score = 100;
   }
   return score - Math.min(t.length, 99) / 100;
-}
-
-// Words that pick this machine in a query: "local", "here", "this".
-const HERE = new Set(["local", "here", "this"]);
-
-// A query split into the machine it names and the rest: a word that is a machine's exact name
-// (any case), or "<name>:" before the rest, picks that machine; "local"/"here"/"this" this one
-// (null). Never a prefix: "des ign" must not hide a "design" folder behind a machine "desk".
-// `machine` is undefined when no word names one. `machines`: the other machines' names.
-export function machineQuery(query, machines = []) {
-  const q = String(query).trim();
-  const names = [...new Set(machines.filter(Boolean))];
-  const named = (w) => {
-    const x = w.toLowerCase();
-    if (HERE.has(x)) return null;
-    return names.find((n) => n.toLowerCase() === x);
-  };
-  // "<name>:rest" (no space needed).
-  const colon = /^([^\s/~:]+):\s*(.*)$/s.exec(q);
-  if (colon) {
-    const m = named(colon[1]);
-    if (m !== undefined) return { machine: m, text: colon[2].trim() };
-  }
-  const words = q.split(/\s+/).filter(Boolean);
-  // A single word is a folder's name, maybe the same as a machine's.
-  if (words.length < 2) return { machine: undefined, text: q };
-  for (let i = 0; i < words.length; i++) {
-    const m = named(words[i]);
-    if (m !== undefined) return { machine: m, text: words.filter((_, j) => j !== i).join(" ") };
-  }
-  return { machine: undefined, text: q };
 }
 
 // How well a query matches an entry: its folder's name, its space's name, or its path, so
@@ -155,49 +160,46 @@ export function entryScore(q, e, home = "") {
 }
 
 // The entries typed text finds: open spaces and recents by folder name (or space name, or path),
-// then the folders found on disk, best match first; a machine's name in the query keeps only that
-// machine's folders (machineQuery). `entries` is listFolders(); `found` this machine's scanned paths.
-export function matchFolders(query, entries, found = [], limit = 20, home = "") {
-  const all = [...entries];
-  const seen = new Set(entries.filter((e) => !e.machine).map((e) => e.folder));
-  for (const folder of found) if (!seen.has(folder)) { seen.add(folder); all.push({ folder, name: base(folder), space: null, machine: null }); }
-  const { machine, text } = machineQuery(query, entries.map((e) => e.machine));
+// then the folders found on disk, best match first. All of one machine (`machine`, null: this one):
+// `entries` is listFolders() for it, `found` the paths scanned on it, `home` its home folder.
+export function matchFolders(query, entries, found = [], limit = 20, home = "", machine = null) {
   if (!String(query).trim()) return entries.slice(0, limit);
-  const pool = machine === undefined ? all : all.filter((e) => (e.machine ?? null) === machine);
-  if (!text) return pool.slice(0, limit);
-  return pool
-    .map((e, i) => ({ e, i, s: entryScore(text, e, home) }))
+  const all = [...entries];
+  const seen = new Set(entries.map((e) => e.folder));
+  for (const folder of found) if (!seen.has(folder)) { seen.add(folder); all.push({ folder, name: base(folder), space: null, machine: machine ?? null }); }
+  return all
+    .map((e, i) => ({ e, i, s: entryScore(query, e, home) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .slice(0, limit)
     .map((x) => x.e);
 }
 
-// Where an entry is, for the list and the input: "this computer" or the machine's name.
-export const machineLabel = (e) => e?.machine ?? "this computer";
-
-// A typed path ("~/x", "/x") as an entry, for the user to pick when it is a folder; else null.
-export const literalFolder = (text, home) => {
+// A typed path ("~/x", "/x") as an entry on `machine` (`home` being that machine's), for the user to
+// pick when it is a folder there; else null.
+export const literalFolder = (text, home, machine = null) => {
   const t = String(text).trim();
   if (!/^(~|\/)/.test(t)) return null;
   const folder = trim(expandHome(t, home));
-  return { folder, name: base(folder), space: null, machine: null, typed: true };
+  return { folder, name: base(folder), space: null, machine: machine ?? null, typed: true };
 };
 
-// The parents on this machine whose children typed text may find: those of the open spaces' and
-// recent folders (the folder holding several repositories is itself one, so its own children are
-// found too), and the parents of another machine's spaces, looked for here: the same folders are
-// often in both places, and a laptop used as a thin client may have no space of its own open.
-// The home folder is only ever read one level deep (`shallow`): two levels of it is a lot of disk.
+// The parents whose children typed text may find, on the machine whose entries they are (each
+// machine's folders are scanned on that machine only, never guessed from another's): those of the
+// open spaces' and recent folders, and those folders themselves (the folder holding several
+// repositories is itself one, so its own children are found too). The home folder (`home`, that
+// machine's) is always read, one level deep only (`shallow`): two levels of it is a lot of disk,
+// and a machine with no space or recent yet still offers what is in its home.
 export function scanParents(entries, home = "") {
   const out = new Set();
   for (const e of entries) {
     if (!e.folder?.startsWith("/") || e.folder === "/") continue;
     out.add(parentOf(e.folder));
-    if (!e.machine) out.add(e.folder);
+    out.add(e.folder);
   }
   out.delete("/");
-  const shallow = home && out.delete(home) ? home : null;
+  if (home) out.delete(home);
+  const shallow = home || null;
   return { deep: [...out], shallow };
 }
 

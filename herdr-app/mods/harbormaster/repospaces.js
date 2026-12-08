@@ -4,7 +4,7 @@
 // first tab's first pane (else its folder) is in a repository's own checkout (a "primary" space);
 // linked worktrees belong to runs and are left out. Which repository a folder is: spacegroups.js (repoOf); where a space is: folders.js (placeOf).
 
-import { exec, spaces, panes } from "herdr";
+import { exec, spaces, panes, home } from "herdr";
 import { repoOf } from "./spacegroups.js";
 import { spaceFolders, placeOf, parseFound, scanParents, FIND_SCRIPT } from "./folders.js";
 
@@ -15,7 +15,7 @@ export function ownerRepo(url) {
 }
 
 // `on`: the machine (a space's `machine`), null for this one.
-const sh = (script, args = [], on = null) => exec("sh", ["-c", script, "_", ...args], { timeout: 5000, ...(on ? { on } : {}) });
+const sh = (script, args = [], on = null, timeout = 5000) => exec("sh", ["-c", script, "_", ...args], { timeout, ...(on ? { on } : {}) });
 const base = (p) => p.replace(/\/+$/, "").split("/").at(-1);
 
 // "<machine>\n<cwd>" → {root, kind, origin} | null; a folder's repository rarely changes. The same
@@ -120,23 +120,51 @@ export async function openFolders() {
   return spaceFolders(all, (s) => placeOf(s, ps), (f) => roots.get(f) ?? null);
 }
 
-// The `folder` of every run directory (<runs root>/<folder>/<branch>/orchestrator.json).
-export async function runFolders(root) {
-  const r = await sh('ls -t "$1"/*/*/orchestrator.json 2>/dev/null | head -n 40 | while read -r f; do jq -r ".folder // empty" "$f" 2>/dev/null; done', [root]).catch(() => null);
+// The `folder` of every run directory (<runs root>/<folder>/<branch>/orchestrator.json), on
+// machine `on` (null: this one; `root` being that machine's runs root).
+export async function runFolders(root, on = null) {
+  const r = await sh('ls -t "$1"/*/*/orchestrator.json 2>/dev/null | head -n 40 | while read -r f; do jq -r ".folder // empty" "$f" 2>/dev/null; done', [root], on).catch(() => null);
   return String(r?.stdout ?? "").split("\n").filter((l) => l.startsWith("/"));
 }
 
-// Folders under the parents, two levels deep: one find, cached a few minutes per set of parents.
-const SCAN_MS = 5 * 60000;
-const scanCache = new Map(); // parents → {at, list}
-export async function scanFolders(entries, home) {
+// A machine's home folder: Herdr's for this one, else asked of that machine once (a home does not move).
+const homes = new Map();
+// The home known now, without asking: this one's, another machine's once it has answered, else "".
+export const knownHome = (on = null) => (on ? homes.get(on) ?? "" : home());
+export async function machineHome(on = null) {
+  if (!on) return home();
+  if (homes.has(on)) return homes.get(on);
+  const r = await sh('printf %s "$HOME"', [], on, 10000).catch(() => null);
+  const h = r?.code === 0 && String(r.stdout).startsWith("/") ? String(r.stdout).replace(/\/+$/, "") || "/" : "";
+  if (h) homes.set(on, h); // no answer is asked again next time
+  return h;
+}
+
+// The arguments of a folder scan on machine `on` (null: this one): its parents (scanParents of its
+// own entries, `home` being its home) through FIND_SCRIPT, run on that machine; another machine is
+// given longer to answer. Null when there is nothing to scan. Pure, so tests check it.
+export function scanArgs(entries, home, on = null) {
   const { deep, shallow } = scanParents(entries, home);
-  if (!deep.length && !shallow) return [];
-  const key = `${shallow}\n${deep.join("\n")}`, c = scanCache.get(key);
+  if (!deep.length && !shallow) return null;
+  return {
+    key: `${on ?? ""}\n${shallow}\n${deep.join("\n")}`,
+    argv: ["-c", FIND_SCRIPT, "_", shallow ?? "-", ...deep],
+    opts: on ? { timeout: 10000, on } : { timeout: 4000 },
+  };
+}
+
+// Folders under the parents, two levels deep: one find on the folders' own machine, cached a few
+// minutes per machine and set of parents.
+const SCAN_MS = 5 * 60000;
+const scanCache = new Map(); // machine + parents → {at, list}
+export async function scanFolders(entries, home, on = null) {
+  const a = scanArgs(entries, home, on);
+  if (!a) return [];
+  const c = scanCache.get(a.key);
   if (c && Date.now() - c.at < SCAN_MS) return c.list;
-  const r = await exec("sh", ["-c", FIND_SCRIPT, "_", shallow ?? "-", ...deep], { timeout: 4000 }).catch(() => null);
+  const r = await exec("sh", a.argv, a.opts).catch(() => null);
   const list = parseFound(r?.stdout);
-  if (r && list.length) scanCache.set(key, { at: Date.now(), list }); // a timeout or nothing is asked again
+  if (r && list.length) scanCache.set(a.key, { at: Date.now(), list }); // a timeout or nothing is asked again
   return list;
 }
 

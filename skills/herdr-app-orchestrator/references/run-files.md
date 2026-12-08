@@ -122,8 +122,8 @@ spec's words. Harbormaster shows them in the run pane's Claims section.
 - Every task still has a proof line, for planning and review: `- Proof: T1 — <the evidence>`
   under a heading task, a `proof` column in a task table, or `Proof: T1 — …` inside a list item
   under `## Tasks`. The tier is `T0` to `T3`; the text after the dash is the evidence.
-- Tiers, as the bar of a `ui` claim or one without a kind: `T0` CI or the local test suite is green (the default, so not by itself
-  a sign that a task needs no review); `T1` T0 plus test output for the changed behaviour; `T2` T1
+- Tiers, as the bar of a `ui` claim or one without a kind: `T0` CI or the local test suite is green (for a task, its targeted
+  `Ran:` lines; the default, so not by itself a sign that a task needs no review); `T1` T0 plus test output for the changed behaviour; `T2` T1
   plus a screenshot (or a clip); `T3` T2 plus a guided demo where one can be recorded (a clip).
   The proving skill's tier table has the canonical wording, which Harbormaster shows on hover as a
   definition ("Proof tier T2 — proved with …"); `tests/herdr-app-harbormaster/tiers.sh` and
@@ -179,7 +179,7 @@ never write freehand bullets (`- Shots: a.png, b.png`) instead of evidence lines
 cannot judge such a section and shows "can't read result — 2 shots, no Result: line".
 
 `Checks: green — …` or `Checks: red — …` in the header is the whole branch (suite, lint, build,
-CI): one line under the claims, `Checks ✓ 1497 tests, build, lint, CI`, red on failure, dim for
+CI), written once, at the finish ([finish.md](finish.md) step 1), never from a task's targeted tests: one line under the claims, `Checks ✓ 1497 tests, build, lint, CI`, red on failure, dim for
 any other word (`Checks: pending — CI`, still running). `Reviewed: <short sha> <which review> — <result>`
 (`Reviewed: 3def855 task t9b — 3 must-fix fixed`) is repeatable and says what was reviewed at which
 commit; it goes in the header and starts with the sha, or Harbormaster does not read it. A final round's line counts the must-fix findings; whether they were fixed is the `final review (fix check)` line at the fixes' HEAD, written only when the check passes ([finish.md](finish.md)), so a failed check leaves the fixes amber; the newest final (whole-branch) review on the branch is the one Harbormaster reports (the one with the
