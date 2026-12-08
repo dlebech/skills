@@ -4,7 +4,7 @@ Read this when every planned task is merged, or the plan is done and you have no
 
 ## 1. Full suite and final review
 
-Run the full test suite once on the integration branch, reusing a `Ran:` line for its HEAD if there is one ([speed.md](speed.md) §1–2).
+Run the full test suite once on the integration branch, reusing a `Ran:` line for its HEAD if there is one ([speed.md](speed.md) §1–2). This is the run's only full suite: tasks and task reviews ran targeted tests. Write `proof.md`'s `Checks:` line now, once, from it (and later CI, §3), with the `proving` skill on the branch if available ([run-files.md](run-files.md)).
 
 If `final-review` is on, or T0 tasks merged without a task review ([speed.md](speed.md) §3), review the whole integration branch after every planned task is merged, once per `review-rounds`:
 
@@ -21,7 +21,7 @@ If `final-review` is on, or T0 tasks merged without a task review ([speed.md](sp
 
 ## 2. Push and open the PR
 
-Push each integration branch. Create or update one PR per repository when requested or all planned work is complete. With several, each PR links the others and says they merge together; put the `Closes` lines only in the one meant to merge last, and `Part of` lines in the rest. Start the body with the issue lines from `spec.md`'s Issue handling ([issues.md](issues.md)), one per line at the very top before anything else, so they are easy to scan. Settle those lines now, not from the start of the run: re-read each issue's assignees (`gh issue view <number> --json assignees`), apply `close-issues` to what the branch actually resolves, update the Issue handling section, and publish each issue's line with `set-status.sh <run-directory> --issue-link <url> closes|refs|part "<why>"` (`closes` when some PR of the run has its `Closes` line), so Harbormaster shows what the merge will do. Do it again whenever you change the lines. Then include:
+Push each integration branch. Create or update one PR per repository when requested or all planned work is complete. A new PR is a normal, ready-for-review PR (not a draft); a draft opened earlier with `draft-pr=yes` stays a draft, for the user to mark ready. With several, each PR links the others and says they merge together; put the `Closes` lines only in the one meant to merge last, and `Part of` lines in the rest. Start the body with the issue lines from `spec.md`'s Issue handling ([issues.md](issues.md)), one per line at the very top before anything else, so they are easy to scan. Settle those lines now, not from the start of the run: re-read each issue's assignees (`gh issue view <number> --json assignees`), apply `close-issues` to what the branch actually resolves, update the Issue handling section, and publish each issue's line with `set-status.sh <run-directory> --issue-link <url> closes|refs|part "<why>"` (`closes` when some PR of the run has its `Closes` line), so Harbormaster shows what the merge will do. Do it again whenever you change the lines. Then include:
 
 - a short statement of the goal from `spec.md`;
 - a table of the merged tasks;
@@ -35,7 +35,7 @@ Publish each PR with `set-status.sh <run-directory> --pr <owner/repo> <url>` as 
 
 ## 3. Watch CI
 
-Watch each PR's CI to the end, with `gh pr checks <url> --watch --interval 60` run with `hc run --bg`, so you stay reachable. Keep the 60 s interval: each check is several GraphQL requests, so the default 10 s spends the account's hourly rate limit, which Harbormaster and the user share, and CI takes minutes anyway. Fix a red build in a short-lived worktree like any change, push, and watch again. After pushing more commits to an open PR, update its `## Evidence` so the commit and counts match the head (`proving` §5's `gh pr edit` way). If you cannot make it green, ask the user (the skill's section 6) instead of finishing. Without CI, go on.
+This is the run's one CI watch: mid-run pushes do not wait on CI. Watch each PR's CI to the end, with `gh pr checks <url> --watch --interval 60` run with `hc run --bg`, so you stay reachable. Keep the 60 s interval: each check is several GraphQL requests, so the default 10 s spends the account's hourly rate limit, which Harbormaster and the user share, and CI takes minutes anyway. Fix a red build in a short-lived worktree like any change, push, and watch again. After pushing more commits to an open PR, update its `## Evidence` so the commit and counts match the head (`proving` §5's `gh pr edit` way). If you cannot make it green, ask the user (the skill's section 6) instead of finishing. Without CI, go on.
 
 ## 4. Finished
 

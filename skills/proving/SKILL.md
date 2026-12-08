@@ -10,6 +10,8 @@ Capture evidence that a change works, at the depth a tier asks for, so a reviewe
 
 `$ARGUMENTS` is free text: a tier (`T0`–`T3`), optionally `run=<run-directory>` (the orchestrator passes it), and what to prove (a task, a branch, a PR). Default tier `T0`; default target the current branch. In an orchestrator run, take the tier from the task's `Proof:` line in `plan.md`, and find the claims the task serves in its `## Claims` (`C1 <claim> — AC 3 — tasks t1, t3 — kind ui — bar T3`). Each claim's bar is its own `bar`, else the run's `Proof tier:`; its `kind` picks the evidence (`ui`: the tiers below; `logic`: named tests at T1 and up, never a screenshot; `docs`: a `Doc:` line at any tier; `flow`: a clip at any tier; the kind wins over a `bar`). Skip a claim marked `outdated` in plan.md or listed in `proof-outdated.json`.
 
+Two modes, by target. **Per task**: called with `run=` and a task (the orchestrator does this after each merge), prove that task alone: its tests are the targeted ones for what it changed, from its `Ran:` lines, never the repository's full checks, and `proof.md`'s `Checks:` line is left alone. **Branch or PR**: called without a task (the orchestrator does this once, at the finish), prove the whole branch: run the repository's checks and write the `Checks:` line.
+
 | Tier | Proved with |
 | --- | --- |
 | T0 | passing tests (CI, or the repo's local suite) |
@@ -29,7 +31,7 @@ Never commit proof or put it in the repository. Name files `<task-id>-<what>.<ex
 
 ## 3. Capture, by tier
 
-1. **T0**: find the repo's checks (CI workflow files, `README`, `CLAUDE.md`/`AGENTS.md`, `package.json` scripts, `Makefile`) and run them. With a PR, `gh pr checks <pr>` counts for CI. Save the command and its output. Finding none is `partial` with the note `no checks found`, never `pass`.
+1. **T0**: per task, the task's targeted `Ran:` lines (the tests for what it changed, rerun when no line can be reused, §4); a task with no tests to run is `partial` with the note `no targeted tests`, never `pass`. For a branch or PR, find the repo's checks (CI workflow files, `README`, `CLAUDE.md`/`AGENTS.md`, `package.json` scripts, `Makefile`) and run them; with a PR, `gh pr checks <pr>` counts for CI. Save the command and its output. Finding none is `partial` with the note `no checks found`, never `pass`.
 2. **T1**: run the specific tests or commands for the changed behaviour, with realistic input (old and new formats where it matters). Save command and output, and a before/after when the change is a fix.
 3. **T2**: screenshot or record the change working, with the first of these that exists: a browser tool (a browser MCP, Playwright), the app's own capture (`herdr-app shot` for a Herdr mod, if `command -v herdr-app` finds it; see its `--help`), or a terminal capture for a CLI. Look at each image before keeping it.
    For a Herdr mod, never switch the user's space or tab to get the shot. Harbormaster (if installed) shows one run's pane as a brief centered dialog: `herdr-app do 'harbormaster.show-run:<branch>'`, wait a second, `herdr-app shot shared/proof/<name>.png`, then `herdr-app do 'harbormaster.close-popup'` (about a second in all; it closes itself after a minute). `harbormaster.show-stats` (or `show-stats:<branch>`) shows the Stats view the same way. For another mod's view, open its overlay the same way if it has one, else say the shot was skipped. Without Harbormaster or a shown copy of it the popup doesn't appear: look at the shot before keeping it, and mark `partial` if it shows something else.
@@ -41,7 +43,7 @@ A missing tool is never a silent skip: note it in one line in `proof.md` (`T2 sc
 
 ## 4. Write proof.md
 
-In a run whose plan has `## Claims`, proof.md has one section per claim: update the `## C<n>` section of each claim the task serves (add it if it isn't there yet), never a second one. Write the evidence that shows the claim itself, what the user can now do, not just that something ran. Set the top `Tier:` to the run's tier and write the `Checks:` line: `green` or `red`, then what ran on the whole branch (suite, build, lint, CI); Harbormaster shows it as one line under the claims.
+In a run whose plan has `## Claims`, proof.md has one section per claim: update the `## C<n>` section of each claim the task serves (add it if it isn't there yet), never a second one. Write the evidence that shows the claim itself, what the user can now do, not just that something ran. Set the top `Tier:` to the run's tier. Write the `Checks:` line only when proving the branch or PR, once, at the finish, never from a task's targeted tests: `green` or `red`, then what ran on the whole branch (suite, build, lint, CI); Harbormaster shows it as one line under the claims.
 
 ```markdown
 # Proof: <branch>

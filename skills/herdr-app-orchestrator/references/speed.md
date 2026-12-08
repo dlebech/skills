@@ -22,9 +22,12 @@ the one they need. They rerun otherwise (the tree changed, the line is missing, 
 ## 2. Targeted tests, full suite once
 
 Task agents run only the tests for what they changed (and what directly depends on it), plus the
-syntax or type checks of the files they touched. The full suite runs once on the integration
-branch, after the last task is merged and before the final review or PR, plus CI. A red full run
-becomes a fix task. Put this in `common.md`'s definition of "done".
+syntax or type checks of the files they touched. Task reviewers do the same: they reuse the
+implementer's `Ran:` lines (§1) or run targeted tests, never the full suite. A task's proof is those
+targeted `Ran:` lines, not the repository's full checks. The full suite runs once on the integration
+branch, after the last task is merged and before the final review or PR ([finish.md](finish.md)
+step 1), and CI is watched once, at the finish (finish.md §3): mid-run pushes to a PR do not wait on
+it. A red full run becomes a fix task. Put this in `common.md`'s definition of "done".
 
 ## 3. No separate review for T0 or small tasks
 

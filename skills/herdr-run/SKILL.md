@@ -2,7 +2,7 @@
 name: herdr-run
 description: "Start a Herdr app run: a short alias for herdr-app-orchestrator, with the same arguments and defaults. For the Herdr app (herdr-core, `hc`), not the older Herdr TUI."
 disable-model-invocation: true
-argument-hint: "[what to build, a path to a plan/spec, or issues like #185 #190; defaults to this session's discussion] [start with #dependency] [sub-issues=ask|all|none] [agent=<kind>] [model=<model>] [implementer/reviewer/specialist overrides] [merge=squash|merge] [push-task-branches=yes|no] [draft-pr=ask|yes|no] [task-review=yes|no] [final-review=ask|yes|no] [review-rounds=<n>] [close-issues=mine|sub|all|none] [grunt=<kind>] [grunt-model=<model>] [type=feat|fix|rev|expl] [branch=<name>]"
+argument-hint: "[what to build, a path to a plan/spec, or issues like #185 #190; defaults to this session's discussion] [start with #dependency] [sub-issues=ask|all|none] [agent=<kind>] [model=<model>] [implementer/reviewer/specialist overrides] [merge=squash|merge] [push-task-branches=yes|no] [draft-pr=no|yes|ask] [task-review=yes|no] [final-review=ask|yes|no] [review-rounds=<n>] [close-issues=mine|sub|all|none] [grunt=<kind>] [grunt-model=<model>] [type=feat|fix|rev|expl] [branch=<name>]"
 compatibility: Requires the herdr-app-orchestrator skill, installed beside this one, and everything it requires.
 metadata:
   required-skills: "herdr-core herdr-app-orchestrator"
