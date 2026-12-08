@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  spaceFolders, placeOf, newSpaceId, spaceAt, machineQuery, ownId, recentFolders, listFolders, fuzzyScore, matchFolders, literalFolder, scanParents, parseFound, tilde,
+  spaceFolders, placeOf, newSpaceId, spaceAt, ownId, recentFolders, recentKey, listFolders, fuzzyScore, matchFolders, literalFolder, scanParents, parseFound, tilde, machineChips, pickMachine,
 } from "../../herdr-app/mods/harbormaster/folders.js";
 import { parsePrefs, remember } from "../../herdr-app/mods/harbormaster/startrun.js";
 
@@ -81,14 +81,19 @@ test("a typed ~ path becomes a folder entry", () => {
 });
 
 test("what is scanned: the parents of spaces and recents, and the folders themselves", () => {
-  const e = [{ folder: "/h/projects/skills" }, { folder: "/h/projects/acme" }, { folder: "/x", machine: "box" }];
+  const e = [{ folder: "/h/projects/skills" }, { folder: "/h/projects/acme" }];
   assert.deepEqual(scanParents(e).deep.sort(), ["/h/projects", "/h/projects/acme", "/h/projects/skills"]);
   // the home folder is read one level deep only
   const h = scanParents([{ folder: "/h/projects" }], "/h");
   assert.deepEqual(h, { deep: ["/h/projects"], shallow: "/h" });
   assert.deepEqual(parseFound("/a/b\n\nnoise\n/a/b/\n/c"), ["/a/b", "/c"]);
-  // another machine's space: its parent is looked for here too (the same folders in both places), not the folder itself
-  assert.deepEqual(scanParents([{ folder: "/h/projects/api", machine: "desk" }], "/h"), { deep: ["/h/projects"], shallow: null });
+});
+
+test("AC4/AC6 scan: each machine's own entries only; its home always read one level, even with nothing open", () => {
+  // a machine with no space or recent yet still offers its home's folders
+  assert.deepEqual(scanParents([], "/home/d"), { deep: [], shallow: "/home/d" });
+  // another machine's entries are scanned like this one's (the folder itself too), never as a guess for here
+  assert.deepEqual(scanParents([{ folder: "/home/d/api", machine: "desk" }], "/home/d"), { deep: ["/home/d/api"], shallow: "/home/d" });
 });
 
 test("remembering a folder: newest first, once, capped; old prefs have none", () => {
@@ -138,22 +143,74 @@ test("a space made in one folder whose terminal works in another is that other f
   assert.equal(spaceAt("/h/p/kids", [kids], ps), "k");
 });
 
-test("a machine's name in the query keeps only its folders; local/here this machine's", () => {
-  const e = (folder, machine = null) => ({ folder, name: folder.split("/").at(-1), space: "x", machine });
-  const entries = [e("/h/projects/api"), e("/h/projects/api", "desk"), e("/h/projects/skills", "desk"), e("/h/work/api")];
-  const pick = (q) => matchFolders(q, entries, [], 20, "/h").map((x) => `${x.machine ?? "here"}:${x.folder}`);
-  assert.deepEqual(pick("desk ap"), ["desk:/h/projects/api"]);
-  assert.deepEqual(pick("desk:ap"), ["desk:/h/projects/api"]);
-  assert.equal(pick("de ap").length, 0, "a prefix is not a machine: both words must match a folder");
-  assert.deepEqual(pick("DESK ap"), ["desk:/h/projects/api"], "any case");
-  assert.deepEqual(pick("local ap"), ["here:/h/projects/api", "here:/h/work/api"]);
-  assert.deepEqual(pick("desk"), [], "one word is a folder's name, not a machine");
-  assert.equal(pick("ap").length, 3);
-  // a path piece tells two folders of one name apart
-  assert.deepEqual(pick("work/ap"), ["here:/h/work/api"]);
-  assert.deepEqual(pick("work ap"), ["here:/h/work/api"]);
-  assert.deepEqual(machineQuery("desk ap", ["desk"]), { machine: "desk", text: "ap" });
-  assert.deepEqual(machineQuery("ap", ["desk"]), { machine: undefined, text: "ap" });
+test("AC5 a machine's name in the query is just text: no machine parsing, a path piece tells folders apart", () => {
+  const e = (folder) => ({ folder, name: folder.split("/").at(-1), space: "x", machine: null });
+  const entries = [e("/h/projects/api"), e("/h/work/api"), e("/h/desk/notes")];
+  const pick = (q) => matchFolders(q, entries, [], 20, "/h").map((x) => x.folder);
+  assert.deepEqual(pick("desk"), ["/h/desk/notes"], "a word that is a machine's name matches folders, as any word");
+  assert.deepEqual(pick("desk ap"), [], "no machine picked by a word: every word must match a folder");
+  assert.deepEqual(pick("local ap"), []);
+  assert.equal(pick("ap").length, 2);
+  assert.deepEqual(pick("work/ap"), ["/h/work/api"]);
+  assert.deepEqual(pick("work ap"), ["/h/work/api"]);
+});
+
+test("AC7 recents per machine: <machine>:<folder> keys are that machine's, plain paths this one's", () => {
+  assert.deepEqual(recentKey("/h/a"), { machine: null, folder: "/h/a" });
+  assert.deepEqual(recentKey("desk:/home/d/api"), { machine: "desk", folder: "/home/d/api" });
+  assert.equal(recentKey("junk"), null);
+  const hist = ["desk:/home/d/api", "/h/a", "box:/x", "desk:/home/d/web", "/h/b"];
+  assert.deepEqual(recentFolders(hist, ["/h/run"]), ["/h/a", "/h/b", "/h/run"]);
+  assert.deepEqual(recentFolders(hist, ["/home/d/run"], "desk"), ["/home/d/api", "/home/d/web", "/home/d/run"]);
+  // a run started on desk is remembered under its machine and read back there only
+  let p = parsePrefs("{}");
+  p = remember(p, { kind: "issue", profile: {}, repo: "/h/a", drafts: "herdr" });
+  p = remember(p, { kind: "issue", profile: {}, repo: "desk:/home/d/api", drafts: "herdr" });
+  assert.deepEqual(p.folders, ["desk:/home/d/api", "/h/a"]);
+  assert.deepEqual(recentFolders(p.folders, [], "desk"), ["/home/d/api"]);
+  assert.deepEqual(recentFolders(p.folders, []), ["/h/a"]);
+});
+
+test("AC7 recents are capped per machine: runs on desk never push this computer's out", () => {
+  let p = parsePrefs("{}");
+  for (let i = 0; i < 3; i++) p = remember(p, { kind: "issue", profile: {}, repo: `/h/p${i}`, drafts: "herdr" });
+  for (let i = 0; i < 12; i++) p = remember(p, { kind: "issue", profile: {}, repo: `desk:/home/d/p${i}`, drafts: "herdr" });
+  assert.deepEqual(recentFolders(p.folders, []), ["/h/p2", "/h/p1", "/h/p0"], "this computer's recents kept");
+  assert.equal(recentFolders(p.folders, [], "desk").length, 8, "desk's capped at RECENT_MAX");
+  assert.equal(recentFolders(p.folders, [], "desk")[0], "/home/d/p11");
+  assert.equal(p.folders.length, 11);
+});
+
+test("AC3 the list is the chosen machine's only: its spaces, then its recents", () => {
+  const spaces = spaceFolders([sp("s1", "skills", "/h/skills"), sp("desk/s2", "api", "/home/d/api", "desk")], none);
+  const here = listFolders({ spaces, recents: ["/h/skills", "/h/old"] });
+  assert.deepEqual(here.map((e) => [e.folder, e.machine]), [["/h/skills", null], ["/h/old", null]]);
+  const desk = listFolders({ spaces, recents: ["/home/d/api", "/home/d/web"], machine: "desk" });
+  assert.deepEqual(desk.map((e) => [e.folder, e.machine, e.space]), [["/home/d/api", "desk", "desk/s2"], ["/home/d/web", "desk", null]]);
+  // scanned folders found on desk are desk's
+  assert.deepEqual(matchFolders("we", desk, ["/home/d/website"], 20, "/home/d", "desk").map((e) => [e.folder, e.machine]),
+    [["/home/d/web", "desk"], ["/home/d/website", "desk"]]);
+  // a typed path is on the chosen machine, "~" its home
+  assert.deepEqual(literalFolder("~/x", "/home/d", "desk"), { folder: "/home/d/x", name: "x", space: null, machine: "desk", typed: true });
+  assert.equal(tilde("/home/d/api", "/home/d"), "~/api");
+});
+
+test("AC1 the machine chips: this computer and each available machine; none with no other machine", () => {
+  const ms = [{ name: "desk", layout: "sheet" }, { name: "old", layout: "unavailable" }, { name: "box" }, { layout: "x" }];
+  assert.deepEqual(machineChips(ms), [null, "desk", "box"], "unavailable hidden, not greyed");
+  assert.deepEqual(machineChips([]), [], "no other machine: no row");
+  assert.deepEqual(machineChips([{ name: "old", layout: "unavailable" }]), [], "only unavailable ones: no row");
+  assert.deepEqual(machineChips([], "desk"), [null, "desk"], "a machine asked for keeps its chip");
+});
+
+test("AC2 the machine on open: the prefilled folder's, else the focused space's, else this computer", () => {
+  const chips = [null, "desk", "box"];
+  assert.equal(pickMachine("box", "desk", chips), "box");
+  assert.equal(pickMachine(null, "desk", chips), null, "a prefilled folder on this computer");
+  assert.equal(pickMachine(undefined, "desk", chips), "desk");
+  assert.equal(pickMachine(undefined, "gone", chips), null, "a focused space on a machine not offered");
+  assert.equal(pickMachine(undefined, null, chips), null);
+  assert.equal(pickMachine(undefined, "desk", []), null);
 });
 
 test("a word is a path match only as a substring; scattered letters along a path are not", () => {

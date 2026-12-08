@@ -6,10 +6,10 @@
 
 import { div } from "gpui-kit";
 import { InputState, Input, TextareaState, Textarea, v_flex, h_flex } from "gpui-base";
-import { exec, focused, terminals, openOverlay, closeOverlay, props, notify, readTextFile, writeTextFile, spaces, panes, home, checking } from "herdr";
-import { repoRoot, originOf, openFolders, runFolders, scanFolders, isFolder } from "./repospaces.js";
+import { exec, focused, terminals, openOverlay, closeOverlay, props, notify, readTextFile, writeTextFile, spaces, panes, home, checking, machines } from "herdr";
+import { repoRoot, originOf, openFolders, runFolders, scanFolders, isFolder, machineHome } from "./repospaces.js";
 import { AMBER } from "./cardparts.js";
-import { recentFolders, listFolders, matchFolders, literalFolder, tilde, base, newSpaceId, spaceAt, ownId, machineLabel } from "./folders.js";
+import { recentFolders, listFolders, matchFolders, literalFolder, tilde, base, newSpaceId, spaceAt, ownId, machineChips, pickMachine } from "./folders.js";
 import {
   KINDS, DRAFTS, profileText, parseProfile, profileFor, buildPrompt, inputProblem, runAgentName, startArgs,
   startOutcome, parsePrefs, AGENTS, agentFor, agentLabel, lastProfile, prefillProfile, roleValue, modelProblems, setRole, parsePiModels, parseOpencodeModels, parseAgyModels, CAPTAIN_PROMPT, captainProblem, captainName, captainArgs, draftsFor, remember, markReviewStarted, clearReviewStarted, reviewStarting,
@@ -93,7 +93,7 @@ async function launchRun({ repo, kind, input, profile, drafts, agent = "claude" 
     // The orchestrator's own model, when the line gives one; else the agent's default.
     repo, name, prompt: buildPrompt({ kind, input, profile, drafts, agent }), args: (a) => startArgs({ ...a, kind: agent, model: roleValue(profile.orchestrator, agent).model }),
     // Remembered once it started, so a typo'd start leaves the last good profile alone.
-    remembered: async () => ({ kind, profile, repo: draftsKey(await repoRoot(repo.root, repo.machine ?? null), repo.machine), recent: !repo.machine, drafts, agent }),
+    remembered: async () => ({ kind, profile, repo: draftsKey(await repoRoot(repo.root, repo.machine ?? null), repo.machine), drafts, agent }),
   });
 }
 
@@ -106,7 +106,7 @@ export async function launchCaptain({ repo }) {
     if (!repo) return { ok: false, error: "Pick a folder first" };
     return await startAgent({
       repo, name: captainName(live), prompt: CAPTAIN_PROMPT, args: captainArgs,
-      remembered: async () => ({ kind: "captain", profile: null, repo: draftsKey(repo.root, repo.machine), recent: !repo.machine, drafts: "herdr" }),
+      remembered: async () => ({ kind: "captain", profile: null, repo: draftsKey(repo.root, repo.machine), drafts: "herdr" }),
     });
   } catch (e) { return { ok: false, error: `Could not start it: ${String(e?.message ?? e).split("\n")[0].slice(0, 160)}` }; }
 }
@@ -164,7 +164,8 @@ export async function guardReview({ id, url, run }) {
 }
 
 // The key a folder's drafts mode and recents are remembered under: the folder on this machine,
-// "<machine>:<folder>" on another (the same path there is another checkout).
+// "<machine>:<folder>" on another (the same path there is another checkout). Each machine's
+// recents are its own (recentFolders reads them back per machine).
 export const draftsKey = (folder, machine) => (machine && folder ? `${machine}:${folder}` : folder);
 
 // Whether an entry is the folder asked for (a path or a name), on the machine asked for when one is
@@ -198,7 +199,7 @@ export function originNote(prRepo, origin) {
 
 // The same dialog with only the folder, for starting the captain (the "no captain running" spots).
 export function openStartCaptain() {
-  return openOverlay({ mod: "harbormaster", kind: "dialog", width: 520, height: 440, props: { role: "newrun", kind: "captain" } });
+  return openOverlay({ mod: "harbormaster", kind: "dialog", width: 520, height: 480, props: { role: "newrun", kind: "captain" } });
 }
 
 // ---- the dialog ----
@@ -206,12 +207,23 @@ export function openStartCaptain() {
 let bound = false;
 const ROWS = 7; // list rows that fit; the rest scroll in with the highlight
 
+// The other machines Herdr has, as it lists them; none when it cannot say.
+const machineList = () => { try { return machines() ?? []; } catch { return []; } };
+// The focused space's machine (null: this one, or no space focused).
+const focusedMachine = () => {
+  try { const f = focused(); return (f?.space && spaces().find((s) => s.id === f.space)?.machine) ?? null; } catch { return null; }
+};
+
 // Called from the view's init: the fields, and the folders and remembered choices read async.
+// The machine is chosen first (chips; pickMachine), and everything the folder field offers is that
+// machine's own: its spaces, its recents, folders scanned on it, paths typed checked on it.
 export function initNewRun(view, cx) {
   const p = props() ?? {};
   const kind = p.kind === "captain" || KINDS.some((k) => k.id === p.kind) ? p.kind : "issue";
-  const nr = view.nr = { kind, entries: [], found: [], typedDir: null, folder: null, open: false, sel: 0, query: "", shown: "",
-    home: home(), top: 0, memo: null, drafts: "herdr", prefs: null, error: null, busy: false, prefill: "", agent: "claude", agents: [], models: {}, modelsReady: false };
+  const chips = machineChips(machineList(), p.machine ?? null);
+  const machine = pickMachine(p.machine, focusedMachine(), chips);
+  const nr = view.nr = { kind, machine, chips, want: { repo: p.repo, machine: p.machine === undefined ? machine : p.machine ?? null }, spaces: [], entries: [], found: [], typedDir: null, folder: null, open: false, sel: 0, query: "", shown: "",
+    home: machine ? "" : home(), top: 0, memo: null, drafts: "herdr", prefs: null, error: null, busy: false, prefill: "", agent: "claude", agents: [], models: {}, modelsReady: false };
   // The work can run to a few lines: a textarea that grows with it (Enter is a new line).
   nr.text = TextareaState.new({ placeholder: "" });
   nr.text.set_auto_grow(3, 8);
@@ -231,22 +243,20 @@ export function initNewRun(view, cx) {
   if (checking()) return; // herdr-app check runs init for real: no find, git or jq then
   cx.spawn(async (cx) => {
     const [spaceEntries, prefs] = await Promise.all([openFolders().catch(() => []), loadPrefs()]);
-    const runs = await runFolders(await rootDir());
+    nr.spaces = spaceEntries;
     nr.prefs = prefs;
-    nr.entries = withFolder(listFolders({ spaces: spaceEntries, recents: recentFolders(prefs.folders, runs) }), p.repo, p.machine);
+    const listed = await listMachine(view, cx);
     // A review with no checkout found: you pick the folder, none is guessed (the focused space's would be another repository's).
-    const pick = p.prRepo && !p.repo ? null : chooseFolder(nr.entries, p.repo, p.machine);
+    const pick = !listed || (p.prRepo && !p.repo) ? null : chooseFolder(nr, p.repo);
     if (pick) setFolder(view, pick);
     else if (p.prRepo) { nr.quiet = false; nr.where.focus(); openList(view, cx); }
-    // The agents of the machine the folder is on (a review of another machine's checkout starts there).
-    const on = pick?.machine ?? null;
+    // The agents of the chosen machine (a review of another machine's checkout starts there).
+    const on = nr.machine;
     nr.agentsOn = on;
     nr.agentsPending = true;
     nr.drafts = draftsFor(prefs, draftKey(nr));
-    // The folders typed text may find: scanned once the lists are known, cheap and cached; with the agents, in parallel.
-    const scan = scanFolders(nr.entries, nr.home).catch(() => []).then((found) => { nr.found = found; cx.notify(); });
     const agents = await installedAgents(on).catch(() => []);
-    // Another machine's folder chosen meanwhile: agentsFor asks that machine, and its answer is the one kept.
+    // Another machine chosen meanwhile: agentsFor asks that machine, and its answer is the one kept.
     if (nr.agentsOn === on) {
       nr.agents = agents;
       nr.agent = agentFor(prefs, agents);
@@ -257,21 +267,59 @@ export function initNewRun(view, cx) {
       const got = await agentModels(agents, on).catch(() => ({}));
       if (nr.agentsOn === on) { nr.models = got; nr.modelsReady = true; cx.notify(); }
     }
-    await scan;
+    await listed?.scan;
   });
 }
 
-// The folder asked for (a path or a name, on its machine when one is given), else the focused space's, else the first listed.
-function chooseFolder(entries, want, machine) {
+// Lists the chosen machine's folders: its home, its spaces and recents (with the folder the dialog
+// was opened for, on that machine), then, in the background, the folders scanned on it. Resolves,
+// once listed (not scanned), to {scan}: the scan, to await at the task's end to keep its cx; null
+// when another machine was chosen meanwhile.
+async function listMachine(view, cx) {
+  const nr = view.nr, on = nr.machine;
+  const [h, runs] = await Promise.all([
+    machineHome(on).catch(() => ""),
+    rootDir(on).then((r) => runFolders(r, on)).catch(() => []),
+  ]);
+  if (nr.machine !== on) return null;
+  nr.home = h;
+  const want = nr.want?.machine === on ? nr.want.repo : undefined;
+  nr.entries = withFolder(listFolders({ spaces: nr.spaces, recents: recentFolders(nr.prefs?.folders, runs, on), machine: on }), want, on);
+  nr.found = [];
+  cx.notify();
+  return { scan: scanFolders(nr.entries, h, on).catch(() => []).then((found) => { if (nr.machine === on) { nr.found = found; cx.notify(); } }) };
+}
+
+// A chip clicked: that machine's folders from now on. A folder of another machine is let go (its
+// text too), and the agents are asked of the new machine.
+export function setMachine(view, m, cx) {
+  const nr = view.nr;
+  if (nr.machine === m) return;
+  nr.machine = m;
+  if (nr.folder && (nr.folder.machine ?? null) !== m) {
+    nr.folder = null; nr.root = null; nr.originNote = null;
+    nr.shown = ""; nr.where.set_value("");
+  }
+  Object.assign(nr, { entries: [], found: [], typedDir: null, query: "", open: false, sel: 0, top: 0, error: null, home: m ? "" : home() });
+  agentsFor(view, cx);
+  cx.notify();
+  if (!checking()) cx.spawn(async (cx) => { await (await listMachine(view, cx))?.scan; });
+}
+
+// The folder asked for (a path or a name), else the focused space's when it is on the chosen
+// machine, else the first listed. `nr.entries` are all the chosen machine's.
+function chooseFolder(nr, want) {
+  const entries = nr.entries;
   const f = (() => { try { return focused(); } catch { return null; } })();
   const by = (fn) => entries.find(fn);
-  return (want && by((e) => isWanted(e, want, machine)))
-    || (f && (by((e) => e.space && e.space === f.space) || by((e) => f.cwd && (f.cwd === e.folder || f.cwd.startsWith(`${e.folder}/`)))))
+  const here = f && focusedMachine() === nr.machine;
+  return (want && by((e) => isWanted(e, want, nr.machine)))
+    || (here && (by((e) => e.space && e.space === f.space) || by((e) => f.cwd && (f.cwd === e.folder || f.cwd.startsWith(`${e.folder}/`)))))
     || entries[0] || null;
 }
 
-// The input's text for an entry: its folder, after "<machine>: " when it is another machine's.
-export const shownText = (entry, home) => `${entry.machine ? `${entry.machine}: ` : ""}${entry.machine ? entry.folder : tilde(entry.folder, home)}`;
+// The input's text for an entry: only its folder, with its machine's home as "~" (the chips say which machine).
+export const shownText = (entry, home) => tilde(entry.folder, home);
 
 // Makes it the chosen folder and shows it in the input without that counting as typing.
 function setFolder(view, entry, cx = null) {
@@ -301,9 +349,9 @@ function checkOrigin(view, entry, cx) {
   });
 }
 
-// The agents (and their models) of the chosen folder's machine: asked again when it moves to another machine.
+// The agents (and their models) of the chosen machine: asked again when another machine is chosen.
 function agentsFor(view, cx) {
-  const nr = view.nr, on = nr.folder?.machine ?? null;
+  const nr = view.nr, on = nr.machine ?? null;
   if (nr.agentsOn === undefined || nr.agentsOn === on || checking()) return;
   nr.agentsOn = on;
   nr.agentsPending = true;
@@ -351,25 +399,27 @@ function openList(view, cx) {
 // What the list shows: everything listed while the text is the chosen folder, else the matches.
 // Memoised on what it depends on: render, keys and Start all ask.
 export function shownList(nr) {
-  const k = [nr.query, nr.entries, nr.found, nr.typedDir];
+  const k = [nr.query, nr.entries, nr.found, nr.typedDir, nr.home, nr.machine];
   if (nr.memo && nr.memo.k.every((x, i) => x === k[i])) return nr.memo.list;
-  const hits = matchFolders(nr.query, nr.entries, nr.found, 20, nr.home);
+  const hits = matchFolders(nr.query, nr.entries, nr.found, 20, nr.home, nr.machine ?? null);
   const list = nr.typedDir && !hits.some((h) => h.folder === nr.typedDir.folder) ? [...hits, nr.typedDir] : hits;
   nr.memo = { k, list };
   return list;
 }
 
-// The folder input changed: typing opens the list and matches; a typed path is checked on disk.
+// The folder input changed: typing opens the list and matches; a typed path is checked on the
+// chosen machine's disk ("~" being its home; not checked while that home is not known yet).
 function typed(view, cx) {
   const nr = view.nr, text = nr.where.value();
   if (text === nr.shown) return;
   nr.open = true; nr.sel = 0; nr.top = 0; nr.error = null;
   nr.query = text.trim();
-  const lit = literalFolder(nr.query, nr.home);
+  const on = nr.machine ?? null;
+  const lit = nr.query.startsWith("~") && !nr.home ? null : literalFolder(nr.query, nr.home, on);
   nr.typedDir = null;
   cx.notify();
   if (lit) cx.spawn(async (cx) => {
-    if (await isFolder(lit.folder) && nr.query === text.trim()) { nr.typedDir = lit; cx.notify(); }
+    if (await isFolder(lit.folder, on) && nr.query === text.trim() && nr.machine === on) { nr.typedDir = lit; cx.notify(); }
   });
 }
 
@@ -380,14 +430,14 @@ function setProfile(nr) {
   nr.profile.set_value(nr.prefill);
 }
 
-// What Start runs in, or null: the chosen folder; a typed text that names a listed folder exactly
-// (its path, ~ path or name); or, when Enter was pressed in the folder input with the list open, the row
+// What Start runs in, or null: the chosen folder; a typed text that names a listed folder (of the
+// chosen machine) exactly (its path, ~ path or name); or, when Enter was pressed in the folder input with the list open, the row
 // highlighted. Never a guess: Enter in another field does not take a row the user never picked.
 export function target(nr, fromList = false) {
   const text = nr.where.value().trim();
   if (text === nr.shown) return nr.folder;
   if (!text) return null;
-  const exact = nr.entries.find((e) => (!e.machine && (e.folder === text || tilde(e.folder, nr.home) === text || (e.name === text && e.space))) || (e.machine && shownText(e, nr.home) === text));
+  const exact = nr.entries.find((e) => e.folder === text || tilde(e.folder, nr.home) === text || (e.name === text && e.space));
   return exact ?? (fromList && nr.open ? shownList(nr)[nr.sel] ?? null : null);
 }
 
@@ -452,19 +502,22 @@ const framedArea = (t, state) => div().px(10).py(6).rounded(6).bg(t.raised).chil
 
 const field = (t, label, ...kids) => v_flex().gap(6).child(div().text_size(11).font_medium().text_color(t.dim).child(label)).children(kids.filter(Boolean));
 
-// Which machine a row is on, as a tag at its start: "this computer" dim, another machine's name in
-// the accent colour, so two checkouts of one folder never look alike.
-const machineTag = (t, e) => div().flex_none().px(6).h(18).flex().items_center().rounded(4).text_size(10.5).font_medium()
-  .bg(e.machine ? t.accent + "22" : t.raised).text_color(e.machine ? t.accent : t.dim).child(machineLabel(e));
+// The machine chips above the folder: this computer and each other machine that answers; none
+// with no other machine. The list below is only the chosen one's.
+const machineRow = (t, view) => {
+  const nr = view.nr;
+  if (!nr.chips?.length) return null;
+  return h_flex().gap(6).flex_wrap().children(nr.chips.map((m) => pill(t, `nr-on-${m ?? "here"}`, m ?? "This computer", nr.machine === m,
+    (cx) => setMachine(view, m, cx), m ? `Folders on ${m}; the run starts there` : "Folders on this computer")));
+};
 
-// One row of the folder list: which machine, the folder's name, where it is, and which it is (space or recent).
+// One row of the folder list: the folder's name, where it is, and which it is (space or recent).
 const folderRow = (t, nr, e, i, pick) => h_flex().id(`nr-f-${i}`).px(8).h(30).gap(8).items_center().rounded(5).text_size(12.5)
   .when(i === nr.sel, (el) => el.bg(t.hover)).cursor_pointer().hover((s) => s.bg(t.hover))
   .on_click((_e, cx) => { cx.stop_propagation(); pick(e, cx); })
-  .when(nr.machines, (el) => el.child(machineTag(t, e)))
   .child(div().flex_none().text_color(e === nr.folder ? t.accent : t.foreground).child(base(e.folder)))
   .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
-    .child(`${e.space && e.name !== base(e.folder) ? `${e.name} · ` : ""}${e.machine ? e.folder : tilde(e.folder, nr.home)}`))
+    .child(`${e.space && e.name !== base(e.folder) ? `${e.name} · ` : ""}${tilde(e.folder, nr.home)}`))
   .child(div().flex_none().text_size(11).text_color(t.dim).child(e.space ? "space" : e.recent ? "recent" : ""));
 
 export function newRunView(view, t) {
@@ -474,8 +527,6 @@ export function newRunView(view, t) {
   const kind = KINDS.find((k) => k.id === nr.kind) ?? KINDS[0];
   const set = (patch, cx) => { Object.assign(nr, patch, { error: null }); cx.notify(); };
   const items = nr.open ? shownList(nr) : [];
-  // Machine tags only when there is another machine to tell apart.
-  nr.machines = nr.entries.some((e) => e.machine);
   const pick = (e, cx) => choose(view, e, cx);
   // Up, Down, Escape move in the list the input opens under it; Enter is the input's own submit.
   const keys = (ev, cx) => {
@@ -518,7 +569,7 @@ export function newRunView(view, t) {
     : nr.where.value().trim() && div().text_size(11).text_color(t.dim).child("Pick a folder from the list"));
   return v_flex().size_full().p(20).gap(16).bg(t.background)
     .child(div().text_size(15).font_semibold().text_color(t.foreground).child(captain ? "Start captain" : "New run"))
-    .child(field(t, "Folder", div().when(nr.open, (e) => e.key_context("HarborFolderList").on_action("harbormaster-folder-list-close", (_e, cx) => { nr.open = false; cx.notify(); })).on_key_down(keys).on_mouse_down("left", (_e, cx) => openList(view, cx)).child(framed(t, nr.where)), list || note || null,
+    .child(field(t, "Folder", machineRow(t, view), div().when(nr.open, (e) => e.key_context("HarborFolderList").on_action("harbormaster-folder-list-close", (_e, cx) => { nr.open = false; cx.notify(); })).on_key_down(keys).on_mouse_down("left", (_e, cx) => openList(view, cx)).child(framed(t, nr.where)), list || note || null,
       !nr.open && target(nr) === nr.folder && nr.originNote ? div().text_size(11).text_color(AMBER(t)).child(nr.originNote) : null))
     .children(captain ? [div().text_size(11).text_color(t.dim).child("Runs /herdr-app-captain in a new tab of that folder's space, without switching your view")] : [])
     .children(captain ? [] : [agentRow, field(t, "What", h_flex().gap(6).children(KINDS.map((k) => pill(t, `nr-k-${k.id}`, k.label, nr.kind === k.id,
