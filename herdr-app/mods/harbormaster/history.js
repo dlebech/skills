@@ -83,6 +83,7 @@ export function buildLine(run, timing, resources, closedMs, now = Date.now()) {
     tasks_merged: recordedCounts(run).done, tasks_planned: recordedCounts(run).planned,
     wall: timing?.wall ?? null,
     critical_path: timing?.critical_path ?? null,
+    agent_wait_by: timing?.agent_wait_by ?? null,
     categories: timing?.categories ?? null,
     tasks, agents, tokens,
     resources: resources
