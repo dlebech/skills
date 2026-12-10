@@ -147,6 +147,8 @@ test("programOf names commands from the table, else by program", () => {
   assert.equal(programOf("php", "php -l src/a.php"), "lint");
   assert.equal(programOf("node", "--import ./loader.mjs --test a.test.mjs"), "test runner");
   assert.equal(programOf("bash", "tests/herdr-app-captain/runs-live.sh"), "test runner");
+  assert.equal(programOf("sh", "/x/run/full-suite.sh"), "test runner");
+  assert.equal(programOf("bash", "run-tests.sh"), "test runner");
   assert.equal(programOf("node", "--check a.js"), "lint");
   assert.equal(programOf("composer", "install"), "install");
   assert.equal(programOf("cargo", "build --release"), "build");

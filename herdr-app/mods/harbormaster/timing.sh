@@ -50,12 +50,17 @@
 #   - from a tool call to its result: the call's category (categories.tsv); while
 #     calls overlap, the earliest one's. One call is one category: a shell call that
 #     runs several commands takes the first of them (in the order they are written)
-#     that is not git or other, else git, else other.
+#     that is not git or other, else git, else other. A shell run on a quoted string
+#     (`bash -c '...'`, `sh -lc "..."`) is the commands in that string, and in-shell.sh
+#     (the orchestrator's agent launcher) is a wrapper like env or timeout.
 #   - a shell call that starts a terminal in the foreground (`hc run --name t -- npm
 #     test`) or waits on one by name (`hc wait ci`, after `hc run --bg --name ci -- gh
 #     pr checks 7 --watch`) is what that terminal runs, when that is test, lint, build,
 #     install or ci_wait; an agent's terminal, or one waited on with --children, stays
-#     agent_wait. Only terminals the same session started are known.
+#     agent_wait. Only terminals the same session started are known. The terminal's
+#     command is read like a call's (`"bash -c '...; vitest run'"` is test), and a
+#     run's own suite script (full-suite.sh, run-tests.sh, <name>-suite.sh) is test
+#     by its rule.
 #   - a dialog that asks the user (AskUserQuestion) is user_wait, by its rule.
 #   - a call is capped at 30 minutes (agent_wait and user_wait calls are not): the rest is idle, as
 #     the call was most likely waiting on a permission prompt. A call that has no
@@ -339,21 +344,33 @@ def rules: [$table | split("\n")[] | select(length > 0 and (startswith("#") | no
   | select(length >= 2 and .[0] != "") | {cat: .[0], tool: (.[1] // ""), text: (.[2] // ""), who: (.[3] // "")}];
 # A shell command as its simple commands, in order: here-document bodies dropped, no
 # split at ; & | or a newline inside quotes, and wrappers (VAR=x, time, timeout N, env,
-# sudo, nice, command, exec, a loop or if body) taken off the front.
-# $q replaces ; & | and newlines inside quotes, which are not separators there.
+# sudo, nice, command, exec, in-shell.sh (the orchestrator starts agents with it), a
+# loop or if body) taken off the front. A shell run on a quoted string (bash -c "cd x
+# && npm test", sh -lc, bash -ic, bash -o pipefail -c, bash --norc -c; single or double
+# quotes) is the commands in that string, split the same way; one level of quoting is
+# read well, an escaped quote inside it is not (no shell parser).
+# $q replaces ; & | and newlines inside quotes, which are not separators there. They are
+# kept apart (qenc) until then, so the quoted string of a shell can still be split; the
+# test first skips four gsubs for the many quoted strings with none of them.
+# Parts are not cut here: hcjobs reads a long `hc run` to its end; commands cuts them.
+def qenc: if test("[;&|\n]") then gsub(";"; "\ue001") | gsub("&"; "\ue002") | gsub("\\|"; "\ue003") | gsub("\n"; "\ue004") else . end;
+def qdec: if test("[\ue001-\ue004]") then gsub("\ue001"; ";") | gsub("\ue002"; "&") | gsub("\ue003"; "|") | gsub("\ue004"; "\n") else . end;
+def unquote: if test("^\"[\\s\\S]*\"$") or test("^\u0027[\\s\\S]*\u0027$") then .[1:-1] else . end;
 def cmdsplit($q): split("\n")
   | reduce .[] as $l ({out: [], end: null};
       if .end then (if ($l | gsub("^\\s+|\\s+$"; "")) == .end then .end = null else . end)
       else .out += [$l] | .end = ([$l | match("<<-?\\s*[\"\u0027]?([A-Za-z_][A-Za-z0-9_]*)").captures[0].string] | first) end)
   | .out | join("\n")
-  | gsub("\"(?<q>[^\"]*)\""; "\"" + (.q | gsub("[;&|\n]"; $q)) + "\"")
-  | gsub("\u0027(?<q>[^\u0027]*)\u0027"; "\u0027" + (.q | gsub("[;&|\n]"; $q)) + "\u0027")
+  | gsub("\"(?<q>[^\"]*)\""; "\"" + (.q | qenc) + "\"")
+  | gsub("\u0027(?<q>[^\u0027]*)\u0027"; "\u0027" + (.q | qenc) + "\u0027")
   | [splits("[;&|\n]+")]
   | map(sub("^[\\s({!]+"; "")
-      | sub("^((time|env|sudo|command|exec|do|then|else|nice(\\s+-n\\s*-?[0-9]+)?|timeout(\\s+-\\S+)*\\s+[0-9.]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)\\s+)+"; "")
-      | .[0:300])
+      | sub("^((time|env|sudo|command|exec|do|then|else|(\\S*/)?in-shell\\.sh|nice(\\s+-n\\s*-?[0-9]+)?|timeout(\\s+-\\S+)*\\s+[0-9.]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=\\S*)\\s+)+"; "")
+      | (capture("^(\\S*/)?(bash|sh|zsh|dash)(\\s+([-+][A-Za-z]*[oO]\\s+[\\w-]+|-[A-Za-z]+|--[a-z-]+))*?\\s+-[A-Za-z]*c[A-Za-z]*\\s+(?<s>\"[^\"]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027]+)").s
+          | unquote | qdec | cmdsplit($q)[])
+        // (if test("[\ue001-\ue004]") then gsub("[\ue001-\ue004]"; $q) else . end))
   | map(select(length > 0));
-def commands: cmdsplit(" ");
+def commands: cmdsplit(" ") | map(.[0:300]);
 def parts: if (.tool // "" | shell) then (.parts // (.text // "" | commands)) else [.text // ""] end;
 def classify($rules; $orc): (.tool // "") as $tool | parts as $parts
   | [$rules[] | . as $r | select(($tool | test($r.tool; "i")) and ($r.who == "" or ($r.who == "orchestrator" and $orc)))] as $rs
@@ -365,7 +382,6 @@ def classify($rules; $orc): (.tool // "") as $tool | parts as $parts
 # null for neither. A job has the category of
 # its command (`hc run --bg --name ci -- gh pr checks 7 --watch` is ci_wait, an agent
 # harness is agent_wait), so waiting on it later counts as what it waits for.
-def unquote: if test("^\"[^\"]*\"$") or test("^\u0027[^\u0027]*\u0027$") then .[1:-1] else . end;
 def hcjobs($raw; $rules): ($raw | cmdsplit("\u001e")) as $ps
   | {run: [$ps[] | select(test("^hc\\s+run\\b"))
       | {rest: sub("^hc\\s+run\\s*"; ""), name: null, bg: false}
@@ -376,7 +392,7 @@ def hcjobs($raw; $rules): ($raw | cmdsplit("\u001e")) as $ps
             | .rest = $m.r | if $m.k == "name" then .name = ($m.v | unquote) else . end
           else (.rest | capture("^(?<f>\\S+)\\s*(?<r>.*)$")) as $m | .rest = $m.r | if $m.f == "--bg" then .bg = true else . end end)
       | select(.name != null or (.bg | not))
-      | (.rest | until(test("\\s[0-9]*(>>?|<)&?\\s*\\S*\\s*$") | not; sub("\\s[0-9]*(>>?|<)&?\\s*\\S*\\s*$"; "")) | sub("\\s+$"; "") | unquote | sub("^(bash|sh|zsh|dash)\\s+-l?c\\s+"; "") | unquote | gsub("\u001e"; ";")) as $argv
+      | (.rest | until(test("\\s[0-9]*(>>?|<)&?\\s*[^\\s\"\u0027]*\\s*$") | not; sub("\\s[0-9]*(>>?|<)&?\\s*[^\\s\"\u0027]*\\s*$"; "")) | sub("\\s+$"; "") | unquote | gsub("\u001e"; ";")) as $argv
       | ($argv | commands) as $cmds
       | {name, bg, cat: (if ($cmds[0] // "") | test("^(\\S*/)?(claude|pi|opencode|codex|copilot)(\\s|$)") then "agent_wait"
           else {tool: "Bash", parts: $cmds} | classify($rules; false) end)}],
