@@ -13,6 +13,7 @@
 #    "start": "<orchestrator.json started, else the first activity>",
 #    "end": "<the last activity in any session>", "wall": <end - start>,
 #    "critical_path": {"<category>": <seconds>, "idle": <seconds>, "done_wait": <seconds>},
+#    "agent_wait_by": {"<category>" | "unseen": <seconds>}  (only when critical_path has agent_wait),
 #    "categories": {"<category>": <seconds>},
 #    "idle": <seconds>, "done_wait": <seconds>,
 #    "agents": [{"name": "orchestrator" | "integration" | "<prefix>-<task>" (as tokens.sh
@@ -32,6 +33,13 @@
 #                  is finished). They add up to the
 #                  orchestrator's part of the wall time; idle and done_wait are not
 #                  working time. Use it for "where the time goes"; empty without an orchestrator.
+#   agent_wait_by  what the agents were doing during critical_path.agent_wait (its own
+#                  `hc wait`, sleep and Agent calls, and its between-turn waits while
+#                  an agent works): each moment by the categories of the agents' own
+#                  time (a reviewer's is review), split equally among the agents active
+#                  then; when none is, among the background work running then (see
+#                  below); else `unseen` (an agent between turns, a session not found).
+#                  Its parts add up to agent_wait.
 #   agents, tasks  effort: each agent's (or task's) working time. Agents work in parallel,
 #   categories     so these sums can be far more than the wall time, and `categories`
 #                  (all agents summed, the orchestrator included) counts the
@@ -71,6 +79,12 @@
 #     waited on has a category of its own (above).
 #   - a review agent (role rev) has its time as review, except test, lint, build,
 #     install and ci_wait, which stay, to show checks a reviewer reran.
+#   - background work, for agent_wait_by only (it runs beside the session's own time,
+#     so it is not in any total): a Claude Code call run in the background, from the
+#     call to the <task-notification> that names it; a job `hc run --bg --name x` whose
+#     command is test, lint, build, install or ci_wait, until a call that waits on x by
+#     name returns. Either, never seen to end, lasts to the session's last event, at
+#     most 30 minutes.
 # Only activity from the run's start (orchestrator.json `started`) on counts, and up to
 # its `closed` time if it has one. For a run that is not closed, `end` is the last
 # activity in any of its sessions, so a session continued later in a run's worktree
@@ -93,7 +107,8 @@
 #                 sessions/--<folder>--/*.jsonl, opencode's sessions by directory in
 #                 opencode.db (both table generations, read-only with Python's sqlite3,
 #                 as many machines have no sqlite3 program) and its older storage/ files.
-# An agent's role and label come from its first prompt, "You are <role>-<name>".
+# An agent's role and label come from its first prompt, "You are <role>-<name>"; a first
+# prompt starting "# Review" (an older review template) is a reviewer with no label.
 #
 # Cost: in the run's .timing/ folder (TIMING_CACHE moves it), per transcript, the events
 # read from it so far, each call already classified (<key>.ev), and how far it was read
@@ -397,9 +412,18 @@ def unasks: any(qinfo.r[]; inrun);
 def answer: test("/inbox/\\S+\\.message|^\\s*Answer to")
   or ((test("^\\s*<") or test("^This session is being continued")) | not);
 def addc($k; $v): if $v > 0 then .[$k] = (.[$k] // 0) + $v else . end;
+# Counts $a..$b as $k: in the totals, and in .segs, the session as a timeline of categorised
+# time ([start, end, category], one run of a category a segment), which agent_wait_by reads.
+def addseg($a; $b; $k): if $b > $a then .cats |= addc($k; $b - $a)
+  | if (.segs | length) > 0 and .segs[-1][1] == $a and .segs[-1][2] == $k then .segs[-1][1] = $b else .segs += [[$a, $b, $k]] end
+  else . end;
 # The status a shell call sets with set-status.sh (running, waiting, blocked, finished), or null.
 # Variables the call sets are expanded first: `S=.../set-status.sh; $S $R finished`.
 def setstatus: parts as $ps | ($ps | join("\n") | vars) as $v | [$ps[] | expand($v) | capture("(^|/)set-status\\.sh\\s+(\"[^\"]*\"|\u0027[^\u0027]*\u0027|\\S+)\\s+[\"\u0027]?(?<s>[a-z]+)") | .s] | last;
+# Background work, which agent_wait_by falls back on: .bgo holds what is running
+# ("c:<call id>" for a call run in the background, "j:<name>" for an `hc run --bg` job),
+# and bgend moves one, ended at $t, to .bgsegs as [start, end, category].
+def bgend($k; $t): if .bgo[$k] then (if $t > .bgo[$k].t then .bgsegs += [[.bgo[$k].t, $t, .bgo[$k].cat]] else . end) | del(.bgo[$k]) else . end;
 # Not working from $a to $b: waiting on the user while a question is open, done while the
 # orchestrator has said it is finished (until it sets another status), else idle.
 # A wait before the first status call of the session is marked, so a finished run resumed in a
@@ -411,39 +435,55 @@ def summary($meta):
   ($meta.name == "orchestrator") as $orc | rules as $rules
   | map(select(.t != null and .t >= $since and ($until == null or .t <= $until))) | sort_by(.t)
   | ([first(.[] | select(.e == "input") | .text // "" | [match("\\bYou are ((impl|rev|review|reviewer|fix|grunt)-[A-Za-z0-9_-]*[A-Za-z0-9])").captures[0].string] | first | select(. != null))] | first) as $label
-  | (if $orc then "orchestrator" elif $label == null then "agent"
+  # A reviewer briefed with an older review template, which starts "# Review", says no name.
+  | ([first(.[] | select(.e == "input")) | .text // "" | test("^\\s*# Review\\b")] | first // false) as $revdoc
+  | (if $orc then "orchestrator" elif $label == null then (if $revdoc then "rev" else "agent" end)
      else ($label | split("-")[0] | if startswith("rev") then "rev" else . end) end) as $role
-  | reduce .[] as $e ({prev: null, open: {}, idle: true, q: false, ss: null, cats: {}, spans: [], waits: [], excess: 0, jobs: {}, fin: false, stset: false};
+  | reduce .[] as $e ({prev: null, open: {}, idle: true, q: false, ss: null, cats: {}, segs: [], spans: [], waits: [], excess: 0, jobs: {}, fin: false, stset: false, bgo: {}, bgw: {}, bgsegs: []};
       (if .prev != null and $e.t > .prev then ($e.t - .prev) as $dt
         | if (.open | length) > 0 and $e.e == "input" and ($e.queued | not) then .open = {} | pause(.prev; $e.t)
           elif (.open | length) > 0 then (.open | to_entries | min_by(.value.t) | .value) as $o
-            | if $o.cat | IN("agent_wait", "user_wait") then .cats |= addc($o.cat; $dt)
+            | if $o.cat | IN("agent_wait", "user_wait") then addseg(.prev; $e.t; $o.cat)
               else ([0, ([$dt, $o.t + 1800000 - .prev] | min)] | max) as $in
-                | .cats |= addc($o.cat; $in) | .excess += ($dt - $in) end
+                | addseg(.prev; .prev + $in; $o.cat) | .excess += ($dt - $in) end
           elif .idle or $dt > 600000 then pause(.prev; $e.t)
-          else .cats |= addc("model"; $dt) end
+          else addseg(.prev; $e.t; "model") end
        else . end)
       | (if .ss == null and $e.e != "end" then .ss = $e.t | .idle = false else . end)
       | if $e.e == "input" then (if ($e.text // "" | answer) then .q = false else . end)
+          # Claude Code says a background call finished with a <task-notification> naming it.
+          | reduce ($e.text // "" | match("<tool-use-id>([^<]+)</tool-use-id>"; "g").captures[0].string) as $id (.; bgend("c:" + $id; $e.t))
         elif $e.e == "call" then
           ($e.hc // (if ($e.tool // "" | shell) and $e.parts == null then hcjobs($e.text // ""; $rules) else null end)) as $hc
           | .jobs += ([$hc.run[]? | select(.name != null) | {(.name): .cat}] | add // {})
           | .open[$e.id] = {t: $e.t, cat: jobcat($e.cat // ($e | classify($rules; $orc)); $hc; .jobs)}
+          | (if $e.bg then .bgo["c:" + $e.id] = {t: $e.t, cat: .open[$e.id].cat} else . end)
+          # A named job that runs a check, until a call that waits on it by name returns.
+          | reduce ($hc.run[]? | select(.bg and .name != null and (.cat | IN("test", "lint", "build", "install", "ci_wait")))) as $j (.;
+              bgend("j:" + $j.name; $e.t) | .bgo["j:" + $j.name] = {t: $e.t, cat: $j.cat})
+          | (if ([$hc.wait[]?] | length) > 0 then .bgw[$e.id] = [$hc.wait[]] else . end)
           | (if $orc and ($e | asks) then .q = true elif $orc and ($e | unasks) then .q = false else . end)
           | (if $orc and ($e.tool // "" | shell) then ($e | setstatus) as $st | if $st == null then . else .fin = ($st == "finished") | .stset = true end else . end)
-        elif $e.e == "result" then del(.open[$e.id])
+        elif $e.e == "result" then del(.open[$e.id]) | reduce (.bgw[$e.id] // [])[] as $n (.; bgend("j:" + $n; $e.t)) | del(.bgw[$e.id])
         elif $e.e == "end" then .open = {} | (if .ss != null then .spans += [[.ss, $e.t]] else . end) | .ss = null | .idle = true
         else . end
       | .prev = $e.t)
   | (if .ss != null then .spans += [[.ss, .prev]] else . end)
+  # Background work never seen to end: up to the last event, at most 30 minutes.
+  | reduce (.bgo | keys[]) as $k (.; bgend($k; [.bgo[$k].t + 1800000, .prev] | min))
   | .excess as $excess | .cats as $c | .fin as $fin | .stset as $stset
-  | (if $role == "rev" then
-      reduce ($c | to_entries[]) as $x ({}; if ($x.key | IN("test", "lint", "build", "install", "ci_wait")) then addc($x.key; $x.value) else addc("review"; $x.value) end)
+  | def rev: if $role == "rev" and (IN("test", "lint", "build", "install", "ci_wait") | not) then "review" else . end;
+  (if $role == "rev" then reduce ($c | to_entries[]) as $x ({}; addc($x.key | rev; $x.value))
      elif $orc then $c | addc("_idle"; $excess)
      else $c end) as $cats
+  # The orchestrator needs only its agent_wait; neighbours that became one category (in
+  # review) are joined.
+  | (.segs | map(.[2] |= rev) | map(select(($orc | not) or .[2] == "agent_wait"))
+     | reduce .[] as $g ([]; if length > 0 and .[-1][1] == $g[0] and .[-1][2] == $g[2] then .[-1][1] = $g[1] else . + [$g] end)) as $segs
+  | (.bgsegs | map(.[2] |= rev)) as $bg
   | {name: $meta.name, kind: $meta.kind, file: $meta.file, label: $label, role: $role,
      start: (.spans | map(.[0]) | min), end: (.spans | map(.[1]) | max),
-     cats: $cats, spans: .spans, waits: (if $orc then .waits else [] end), fin: $fin, stset: $stset};
+     cats: $cats, segs: $segs, bg: $bg, spans: .spans, waits: (if $orc then .waits else [] end), fin: $fin, stset: $stset};
 '
 
 # One transcript line → events, with $rules and $orc set. A call is classified here, once,
@@ -456,6 +496,7 @@ fromjson? | select(type == "object" and .isSidechain != true) | (.timestamp // "
       | {t: $t, e: "call", id: .id, tool: .name}
         + if (.name // "" | shell) then (.input | about) as $raw | ($raw | commands) as $p
             | {parts: $p} + (hcjobs($raw; $rules) as $h | if $h then {hc: $h} else {} end) + (if $raw | test("question\\.(md|tmp)") then {q: qfind($raw; $p)} else {} end) else {text: (.input | about | .[0:500])} end
+        + (if .input.run_in_background? == true then {bg: true} else {} end)
       | .cat = classify($rules; $orc)),
     {t: $t, e: "model"},
     (if (.message.stop_reason // "") | IN("end_turn", "stop_sequence") then {t: $t, e: "end"} else empty end)
@@ -603,6 +644,27 @@ def merge: sort_by(.[0]) | reduce .[] as $s ([]; if length > 0 and $s[0] <= .[-1
 def overlap($a; $b; $u): [$u[] | ([$b, .[1]] | min) - ([$a, .[0]] | max) | select(. > 0)] | add // 0;
 def addall($list): reduce $list[] as $c ({}; reduce ($c | to_entries[]) as $x (.; addc($x.key; $x.value)));
 def rounded: with_entries(.value |= secs) | with_entries(select(.value > 0));
+# Milliseconds by key → whole seconds that add up to $total: each rounded down, then the
+# seconds left go to the largest remainders, so the parts sum to the whole they split.
+def apportion($total): [to_entries[] | {key, f: (.value / 1000 | floor), r: (.value / 1000 - (.value / 1000 | floor))}]
+  | ($total - (map(.f) | add // 0)) as $left
+  | sort_by(-.r) | to_entries | map({key: .value.key, value: (.value.f + (if .key < $left then 1 else 0 end))})
+  | from_entries | with_entries(select(.value > 0));
+# What the agents did while the orchestrator waited on them ($ow: its agent_wait intervals,
+# $segs: every agent segment [start, end, category], $bg: background work, any session
+# the orchestrator included): time is cut wherever any of them changes, and each piece is
+# split equally among the agent segments in it; with none, among the background work
+# running then; with neither, it is unseen (an agent between turns, a session not found).
+def waitby($ow; $segs; $bg): ([$ow[] | [.[0], "", 1, "o"], [.[1], "", -1, "o"]]
+    + [$segs[] | [.[0], .[2], 1, "f"], [.[1], .[2], -1, "f"]] + [$bg[] | [.[0], .[2], 1, "b"], [.[1], .[2], -1, "b"]] | sort_by(.[0]))
+  | def share($l; $dt): .n[$l] as $n | reduce (.act[$l] | to_entries[] | select(.value > 0)) as $a (.; .by |= addc($a.key; $dt * $a.value / $n));
+  reduce .[] as $e ({t: null, k: 0, n: {f: 0, b: 0}, act: {f: {}, b: {}}, by: {}};
+      (if .t != null and $e[0] > .t and .k > 0 then (($e[0] - .t) * .k) as $dt
+        | if .n.f > 0 then share("f"; $dt) elif .n.b > 0 then share("b"; $dt) else .by |= addc("unseen"; $dt) end
+       else . end)
+      | .t = $e[0]
+      | if $e[3] == "o" then .k += $e[2] else .act[$e[3]][$e[1]] = ((.act[$e[3]][$e[1]] // 0) + $e[2]) | .n[$e[3]] += $e[2] end)
+  | .by;
 # The status of the orchestrator carries over from one session to the next: idle before the
 # first status call of a session is done when the session before ended finished.
 ([.[] | select(.name == "orchestrator")] | sort_by(.start // 0)
@@ -630,11 +692,17 @@ def rounded: with_entries(.value |= secs) | with_entries(select(.value > 0));
        kind: .[0].kind, sessions: length, start: (map(.start) | min | iso), end: (map(.end) | max | iso),
        total: ($c | del(._idle, ._done) | add // 0 | secs), categories: ($c | del(._idle, ._done) | rounded), _idle: ($c._idle // 0), _done: ($c._done // 0)})
   | sort_by(if .name == "orchestrator" then 0 else 1 end, -.total)) as $agents
+| ($agents | map(select(.name == "orchestrator"))
+  | addall(map(.categories)) + {idle: (map(._idle) | add // 0 | secs), done_wait: (map(._done) | add // 0 | secs)} | with_entries(select(.value > 0))) as $critical
+# The orchestrator waiting on its agents: its agent_wait calls, and the parts of its
+# between-turn waits (not on the user) while an agent was busy, as counted above.
+| ([$orcs[] | .segs[] | select(.[2] == "agent_wait")]
+   + [$orcs[] | .waits[] | select(.[2] != "user") as $w | $busy[] | [([$w[0], .[0]] | max), ([$w[1], .[1]] | min)] | select(.[1] > .[0])]) as $ow
+| (if ($critical.agent_wait // 0) > 0 then waitby($ow; [$all[] | select(.name != "orchestrator") | .segs[]]; [$all[] | .bg[]?]) | apportion($critical.agent_wait) else {} end) as $waitby
 | {version: 1, run: $run, branch: $branch,
    start: (if $start then $start | iso else null end), end: (if $last then $last | iso else null end),
    wall: (if $start and $last then ($last - $start) | secs else 0 end),
-   critical_path: ($agents | map(select(.name == "orchestrator"))
-     | addall(map(.categories)) + {idle: (map(._idle) | add // 0 | secs), done_wait: (map(._done) | add // 0 | secs)} | with_entries(select(.value > 0))),
+   critical_path: $critical, agent_wait_by: $waitby,
    categories: (addall($agents | map(.categories)) | with_entries(select(.value > 0))),
    idle: ($agents | map(._idle) | add // 0 | secs),
    done_wait: ($agents | map(._done) | add // 0 | secs),
@@ -642,4 +710,5 @@ def rounded: with_entries(.value |= secs) | with_entries(select(.value > 0));
    tasks: ($agents | map(select(.task != null)) | group_by(.task) | map(
      addall(map(.categories)) as $c | {id: .[0].task, total: ($c | add // 0), categories: $c}) | sort_by(-.total)),
    tokens: $tokens, updated: (now | floor | todate)}
+| if .agent_wait_by == {} then del(.agent_wait_by) else . end
 ' "$out"

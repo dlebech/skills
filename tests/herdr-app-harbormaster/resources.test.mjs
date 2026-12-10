@@ -143,6 +143,8 @@ test("macOS sampler reads ps output", () => {
 test("programOf names commands from the table, else by program", () => {
   assert.equal(programOf("node", "/x/.bin/vitest run"), "test runner");
   assert.equal(programOf("php", "vendor/bin/phpunit"), "test runner");
+  assert.equal(programOf("php", "php artisan test --filter X"), "test runner");
+  assert.equal(programOf("php", "php -l src/a.php"), "lint");
   assert.equal(programOf("node", "--import ./loader.mjs --test a.test.mjs"), "test runner");
   assert.equal(programOf("bash", "tests/herdr-app-captain/runs-live.sh"), "test runner");
   assert.equal(programOf("node", "--check a.js"), "lint");
