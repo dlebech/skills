@@ -24,7 +24,21 @@
 #     unchanged rerun gives the same result; a changed file is reread, from where it
 #     stopped; a change to the script's logic rereads all; reading in small chunks gives
 #     the same result; a killed run's scratch folder is cleaned up), the table on stdin,
-#     a log written with spaces in its JSON, and a closed run's end.
+#     a log written with spaces in its JSON, and a closed run's end;
+#   - agent_wait_by: the orchestrator's agent_wait (an `hc wait`, and its between-turn
+#     wait while a reviewer works) split by what its agents did, overlapping agents
+#     sharing each second equally, background work (a named `hc run --bg` test job, a
+#     run_in_background build until its task-notification) while no agent is at work,
+#     and unseen while neither is; the parts add up to agent_wait, at odd milliseconds too;
+#   - a reviewer briefed with "# Review" is role rev;
+#   - the test rule for php with options before pest or phpunit, and `php artisan test`;
+#     `php -l` is lint;
+#   - a shell run on a quoted string (bash -c '...', bash -lc "...", sh -c, with
+#     -o pipefail or --norc before -c) is the commands in it, directly and as a named
+#     `hc run` job waited on, its line over 300 characters too (an escaped quote inside
+#     the string is not read: other, as documented); in-shell.sh is a
+#     wrapper; a suite script (full-suite.sh, run-tests.sh, <name>-suite.sh) is test, and
+#     the orchestrator waiting on its full suite by name is test.
 # Needs jq and python3.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -311,6 +325,188 @@ done=$(sh "$script" "$run2" "$(cat "$table")")
 check "done_wait" '[{"agent_wait":180,"ci_wait":60,"done_wait":5220,"idle":1070,"model":96,"other":3,"test":1},5220,1070,340]' \
   "$(printf '%s' "$done" | jq -c '[(.critical_path | to_entries | sort_by(.key) | from_entries), .done_wait, .idle, .agents[0].total]')"
 
+# agent_wait_by: what the agents did while the orchestrator waited on them. Its `hc wait`
+# (10:00:10–10:10:10): impl-dz-t1 alone (model 120, then test 120), then with impl-dz-t2
+# (test and model share 60 s: 30 each; model and model 60), dz-t2 alone (model 120), then
+# no agent (unseen 120). Between its turns (10:10:20–10:30:20) a reviewer is busy for
+# 300 s (review 240, test 60); the rest is idle, not agent_wait.
+run3=$T/runs/demo/feat-z
+mkdir -p "$run3" "$T/wt/demo3"
+printf '{"terminal": "t3", "folder": "/src/demo3", "kind": "claude", "started": "2026-11-16T10:00:00Z"}\n' >"$run3/orchestrator.json"
+printf 'Status: running\nPrefix: dz\n' >"$run3/plan.md"
+printf 'claude orc-4\n' >"$run3/sessions"
+python3 -I - "$T" <<'PY2'
+import json, os, sys
+T = sys.argv[1]
+def iso(hms): return "2026-11-16T%s.000Z" % hms
+def user(t, text): return dict(type="user", timestamp=iso(t), isSidechain=False, message=dict(role="user", content=text))
+def use(t, id, cmd): return dict(type="assistant", timestamp=iso(t), isSidechain=False, message=dict(id="m" + id, stop_reason="tool_use", content=[dict(type="tool_use", id=id, name="Bash", input={"command": cmd})]))
+def res(t, id): return dict(type="user", timestamp=iso(t), isSidechain=False, message=dict(role="user", content=[dict(type="tool_result", tool_use_id=id, content="x")]))
+def text(t): return dict(type="assistant", timestamp=iso(t), isSidechain=False, message=dict(id="mt" + t, stop_reason="end_turn", content=[dict(type="text", text="ok")]))
+def put(folder, name, lines):
+    d = os.path.join(T, "claude", "projects", "".join(c if c.isalnum() or c == "-" else "-" for c in folder))
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), "w") as f:
+        for l in lines: f.write(json.dumps(l) + "\n")
+wt = os.path.join(T, "wt", "demo3")
+put("/src/demo3", "orc-4.jsonl", [
+    user("10:00:00", "/herdr-app-orchestrator x"),
+    use("10:00:10", "w1", "hc wait --children any --timeout 600"), res("10:10:10", "w1"), text("10:10:20"),
+    user("10:30:20", '<hc from="t9 rev-dz-t1">done</hc>'), text("10:30:30"),
+])
+put(os.path.join(wt, "dz-t1"), "impl.jsonl", [
+    user("10:00:10", "You are impl-dz-t1."),
+    use("10:02:10", "i1", "php -dmemory_limit=1G vendor/bin/pest --compact tests/X"), res("10:05:10", "i1"), text("10:06:10"),
+])
+put(os.path.join(wt, "dz-t2"), "impl.jsonl", [user("10:04:10", "You are impl-dz-t2."), text("10:08:10")])
+put(os.path.join(wt, "dz-t1"), "rev.jsonl", [
+    user("10:15:20", "You are rev-dz-t1."),
+    use("10:15:30", "r1", "php artisan test --filter X"), res("10:16:30", "r1"), text("10:20:20"),
+])
+PY2
+by=$(sh "$script" "$run3" "$(cat "$table")")
+check "agent_wait_by: hc wait and between turns" '[900,{"model":330,"review":240,"test":210,"unseen":120}]' \
+  "$(printf '%s' "$by" | jq -c '[.critical_path.agent_wait, (.agent_wait_by | to_entries | sort_by(.key) | from_entries)]')"
+check "agent_wait_by: the php test runs" '[180,60]' "$(printf '%s' "$by" | jq -c '[(.agents[] | select(.label == "impl-dz-t1") | .categories.test), (.agents[] | select(.label == "rev-dz-t1") | .categories.test)]')"
+# The other runs: the parts add up to the orchestrator's agent_wait; none without it.
+check "agent_wait_by sums" '[true,true]' "$(printf '%s\n%s' "$out" "$done" | jq -sc 'map((.agent_wait_by | add) == .critical_path.agent_wait)')"
+check "agent_wait_by: the done run's agent at work" '{"model":180}' "$(printf '%s' "$done" | jq -c .agent_wait_by)"
+# No agent session found: the `hc wait` is all unseen (and the between-turn wait is idle).
+rm -rf "$T"/claude/projects/*demo3-dz-t*
+check "agent_wait_by: no agent seen" '[600,{"unseen":600}]' "$(sh "$script" "$run3" "$(cat "$table")" | jq -c '[.critical_path.agent_wait, .agent_wait_by]')"
+
+# agent_wait_by falls back on background work while no agent is at work. The orchestrator
+# starts a test job (`hc run --bg --name suite`, 10:00:10), waits on its agents
+# (10:00:20–10:10:20), then on the job by name (test, not agent_wait; it ends the job), then
+# on its agents again (10:13:00–10:14:00) with none at work: unseen. Its only agent, a
+# reviewer briefed with "# Review" (role rev), works 130 s, runs a build in the background
+# (Claude Code's run_in_background) until its <task-notification> at 10:06:30, and works
+# 10 s more. In the first wait: review 130 + 10; 10:02:30–10:06:30 the build and the
+# suite share (build 120, test 120); then the suite alone (test 220). In another run three
+# agents overlap at odd milliseconds in a wait of 10.5 s: the parts still add up to
+# agent_wait.
+run4=$T/runs/demo/feat-w
+mkdir -p "$run4" "$T/wt/demo4"
+printf '{"terminal": "t4", "folder": "/src/demo4", "kind": "claude", "started": "2026-11-16T10:00:00Z"}\n' >"$run4/orchestrator.json"
+printf 'Status: running\nPrefix: dw\n' >"$run4/plan.md"
+printf 'claude orc-5\n' >"$run4/sessions"
+python3 -I - "$T" <<'PY2'
+import json, os, sys
+T = sys.argv[1]
+def iso(hms): return "2026-11-16T%s%sZ" % (hms, "" if "." in hms else ".000")
+def user(t, text): return dict(type="user", timestamp=iso(t), isSidechain=False, message=dict(role="user", content=text))
+def use(t, id, cmd, **kw): return dict(type="assistant", timestamp=iso(t), isSidechain=False, message=dict(id="m" + id, stop_reason="tool_use", content=[dict(type="tool_use", id=id, name="Bash", input=dict(command=cmd, **kw))]))
+def res(t, id): return dict(type="user", timestamp=iso(t), isSidechain=False, message=dict(role="user", content=[dict(type="tool_result", tool_use_id=id, content="x")]))
+def text(t): return dict(type="assistant", timestamp=iso(t), isSidechain=False, message=dict(id="mt" + t, stop_reason="end_turn", content=[dict(type="text", text="ok")]))
+def put(folder, name, lines):
+    d = os.path.join(T, "claude", "projects", "".join(c if c.isalnum() or c == "-" else "-" for c in folder))
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), "w") as f:
+        for l in lines: f.write(json.dumps(l) + "\n")
+wt = os.path.join(T, "wt", "demo4")
+put("/src/demo4", "orc-5.jsonl", [
+    user("10:00:00", "/herdr-app-orchestrator x"),
+    use("10:00:10", "j1", "hc run --bg --name suite -- npm test"), res("10:00:10", "j1"),
+    use("10:00:20", "w1", "hc wait --children any --timeout 600"), res("10:10:20", "w1"),
+    use("10:10:30", "w2", "hc wait suite --timeout 600"), res("10:12:30", "w2"),
+    use("10:13:00", "w3", "hc wait --children any --timeout 600"), res("10:14:00", "w3"), text("10:14:10"),
+])
+put("/src/demo5", "orc-6.jsonl", [
+    user("10:20:40", "/herdr-app-orchestrator y"),
+    use("10:20:50", "w4", "hc wait --children any"), res("10:21:00.500", "w4"), text("10:21:01"),
+])
+put(os.path.join(wt, "dw-t1"), "rev.jsonl", [
+    user("10:00:20", "# Review — run feat-w, task t1\nRead the diff."),
+    use("10:02:20", "b1", "npm run build", run_in_background=True), res("10:02:20", "b1"), text("10:02:30"),
+    dict(type="queue-operation", operation="enqueue", timestamp=iso("10:06:30"),
+         content="<task-notification>\n<task-id>x1</task-id>\n<tool-use-id>b1</tool-use-id>\n<status>completed</status>\n</task-notification>"),
+    text("10:06:40"),
+])
+wt = os.path.join(T, "wt", "demo5")
+put(os.path.join(wt, "dv-t2"), "a.jsonl", [user("10:20:50.100", "You are impl-dv-t2."), text("10:20:55.300")])
+put(os.path.join(wt, "dv-t3"), "a.jsonl", [user("10:20:51.700", "You are impl-dv-t3."),
+    use("10:20:52.333", "t", "npm test"), res("10:20:58.900", "t"), text("10:20:59.010")])
+put(os.path.join(wt, "dv-t4"), "a.jsonl", [user("10:20:50.250", "You are impl-dv-t4."),
+    use("10:20:53.111", "l", "eslint ."), res("10:20:57.777", "l"), text("10:21:00.400")])
+PY2
+bg=$(sh "$script" "$run4" "$(cat "$table")")
+check "agent_wait_by: background work" '[660,{"build":120,"review":140,"test":340,"unseen":60}]' \
+  "$(printf '%s' "$bg" | jq -c '[.critical_path.agent_wait, (.agent_wait_by | to_entries | sort_by(.key) | from_entries)]')"
+check "a # Review prompt is a reviewer" '["rev",{"review":140}]' "$(printf '%s' "$bg" | jq -c '.agents[] | select(.task == "t1") | [.role, .categories]')"
+run5=$T/runs/demo/feat-v
+mkdir -p "$run5"
+printf '{"terminal": "t5", "folder": "/src/demo5", "kind": "claude", "started": "2026-11-16T10:00:00Z"}\n' >"$run5/orchestrator.json"
+printf 'Status: running\nPrefix: dv\n' >"$run5/plan.md"
+printf 'claude orc-6\n' >"$run5/sessions"
+check "agent_wait_by: fractions add up" '[11,3,true]' "$(sh "$script" "$run5" "$(cat "$table")" | jq -c '[.critical_path.agent_wait, (.agent_wait_by | length), ((.agent_wait_by | add) == .critical_path.agent_wait)]')"
+
+# Commands inside a shell's quoted string, and suite scripts. An implementer (from
+# 10:05:20, calls back to back): bash -c 'cd x && npm test' 10 s test; bash -lc "pnpm exec
+# vitest run" 20 s test; sh -c 'git status' 1 s git; bash -c 'echo hi' 2 s other;
+# in-shell.sh npm test 40 s test; bash run-tests.sh 80 s test; an e2e job started as
+# hc run --bg --name e2e ... "bash -c '...vitest run...'" and waited on, 160 s test;
+# bash my-suite-notes.sh 4 s other (only <name>-suite.sh is a suite); bash -o pipefail -c,
+# bash -euo pipefail -c, bash --norc -c: 8, 16, 32 s test; bash -c "echo \"hi\"; npm
+# test" 64 s other (an escaped quote inside the string is not read, as documented); a
+# job whose `hc run` line is over 300 characters, waited on, 128 s test. The orchestrator
+# starts its suite (hc run --bg --name fs -- /x/run/full-suite.sh), waits on its agents
+# (10:00:20-10:10:20: no agent for 300 s, so the background suite: test; then the
+# implementer), then on fs by name (120 s test, not agent_wait).
+run6=$T/runs/demo/feat-u
+mkdir -p "$run6" "$T/wt/demo6"
+printf '{"terminal": "t6", "folder": "/src/demo6", "kind": "claude", "started": "2026-11-16T10:00:00Z"}\n' >"$run6/orchestrator.json"
+printf 'Status: running\nPrefix: du\n' >"$run6/plan.md"
+printf 'claude orc-7\n' >"$run6/sessions"
+python3 -I - "$T" <<'PY2'
+import json, os, sys
+T = sys.argv[1]
+def iso(hms): return "2026-11-16T%s.000Z" % hms
+def user(t, text): return dict(type="user", timestamp=iso(t), isSidechain=False, message=dict(role="user", content=text))
+def use(t, id, cmd): return dict(type="assistant", timestamp=iso(t), isSidechain=False, message=dict(id="m" + id, stop_reason="tool_use", content=[dict(type="tool_use", id=id, name="Bash", input={"command": cmd})]))
+def res(t, id): return dict(type="user", timestamp=iso(t), isSidechain=False, message=dict(role="user", content=[dict(type="tool_result", tool_use_id=id, content="x")]))
+def text(t): return dict(type="assistant", timestamp=iso(t), isSidechain=False, message=dict(id="mt" + t, stop_reason="end_turn", content=[dict(type="text", text="ok")]))
+def put(folder, name, lines):
+    d = os.path.join(T, "claude", "projects", "".join(c if c.isalnum() or c == "-" else "-" for c in folder))
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name), "w") as f:
+        for l in lines: f.write(json.dumps(l) + "\n")
+put("/src/demo6", "orc-7.jsonl", [
+    user("10:00:00", "/herdr-app-orchestrator x"),
+    use("10:00:10", "j1", "R=/x/run; hc run --bg --name fs --cwd /x -- $R/full-suite.sh >/dev/null"), res("10:00:10", "j1"),
+    use("10:00:20", "w1", "hc wait --children any --timeout 600"), res("10:10:20", "w1"),
+    use("10:10:30", "w2", "hc wait fs --timeout 540"), res("10:12:30", "w2"), text("10:12:40"),
+])
+calls = [
+    ("bash -c 'cd x && npm test'", 10),
+    ('bash -lc "pnpm exec vitest run"', 20),
+    ("sh -c 'git status'", 1),
+    ("bash -c 'echo hi'", 2),
+    ("/x/skills/herdr-app-orchestrator/scripts/in-shell.sh npm test", 40),
+    ("bash run-tests.sh", 80),
+    ("cd x; S=/tmp/s; P=/n/bin; hc run --bg --name e2e --cwd $PWD \"bash -c 'export PATH=$P:\\$PATH TRUSTED_ORIGINS=http://localhost WEB_URL=http://localhost; pnpm exec vitest run --config ./vitest.config.e2e.ts \\$(cat $S/specs.txt | tr \\\"\\\\n\\\" \\\" \\\") > $S/e2e.txt 2>&1; echo EXIT=\\$? >> $S/e2e.txt'\" >/dev/null", 0),
+    ("hc wait e2e --timeout 580 | tail -1", 160),
+    ("bash my-suite-notes.sh", 4),
+    ("bash -o pipefail -c 'npm test | tail -3'", 8),
+    ("bash -euo pipefail -c 'npm test'", 16),
+    ("bash --norc -c 'npm test'", 32),
+    ('bash -c "echo \\"hi\\"; npm test"', 64),
+    ("hc run --bg --name e2e3 --cwd /w/" + "d" * 350 + " -- bash -c 'cd /w/" + "d" * 350 + " && pnpm exec vitest run'", 0),
+    ("hc wait e2e3", 128),
+]
+lines, t = [user("10:05:20", "You are impl-du-t1.")], 10 * 3600 + 5 * 60 + 20
+hms = lambda t: "%02d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60)
+for i, (cmd, d) in enumerate(calls):
+    lines += [use(hms(t), "c%d" % i, cmd), res(hms(t + d), "c%d" % i)]
+    t += d
+put(os.path.join(T, "wt", "demo6", "du-t1"), "impl.jsonl", lines + [text(hms(t))])
+PY2
+wrapped=$(sh "$script" "$run6" "$(cat "$table")")
+check "bash -c, in-shell.sh and suite scripts" '{"git":1,"other":70,"test":494}' \
+  "$(printf '%s' "$wrapped" | jq -c '.agents[] | select(.label == "impl-du-t1") | .categories | to_entries | sort_by(.key) | from_entries')"
+check "waiting on the full suite is test" '[600,120]' "$(printf '%s' "$wrapped" | jq -c '[.critical_path.agent_wait, .critical_path.test]')"
+check "agent_wait_by: the background suite, then the implementer" '{"git":1,"other":2,"test":597}' \
+  "$(printf '%s' "$wrapped" | jq -c '.agent_wait_by | to_entries | sort_by(.key) | from_entries')"
+
 # Missing pieces: no plan.md, no sessions, no status.json.
 rm -f "$run/plan.md" "$run/sessions" "$run/status.json" "$run/closed"
 check "bare run" '[1,null]' "$(sh "$script" "$run" "$(cat "$table")" | jq -c '[(.agents | length), .tokens]')"
@@ -319,12 +515,23 @@ check "usage" 2 "$(sh "$script" "$run" >/dev/null 2>&1; echo $?)"
 # The table's test rule against this repo's own JavaScript test commands, and the other runners.
 trule=$(awk -F'\t' '$1 == "test" && $2 ~ /bash/ {print $3}' "$table")
 for c in 'node --import ./tests/herdr-app-harbormaster/loader.mjs --test tests/herdr-app-harbormaster/*.test.mjs' 'node --import ./loader.mjs --test stats.test.mjs' \
-  'node --test' 'bash tests/herdr-app-captain/runs-live.sh' 'vendor/bin/phpunit' 'composer test'; do
+  'node --test' 'bash tests/herdr-app-captain/runs-live.sh' 'vendor/bin/phpunit' 'composer test' 'pnpm exec vitest run' \
+  'full-suite.sh' '/x/run/full-suite.sh' '$R/full-suite.sh' 'bash run-tests.sh' 'sh test-suite.sh' './run-suite.sh' 'run-test.sh x'; do
   check "test rule: $c" true "$(jq -rn --arg c "$c" --arg r "$trule" '$c | test($r)')"
 done
 for t in AskUserQuestion question; do
   check "dialog rule: $t" user_wait "$(awk -F'\t' -v t="$t" '$1 == "user_wait" { r = tolower($2); if (tolower(t) ~ r) print $1 }' "$table")"
 done
+for c in 'php -dmemory_limit=1G vendor/bin/pest --compact tests/X' 'php -d memory_limit=1G ./vendor/bin/phpunit' \
+  'php -d xdebug.mode=off -dfoo=bar vendor/bin/pest' 'php artisan test' 'php artisan test --filter X' \
+  'php -c php.ini vendor/bin/phpunit' 'php -d display_errors vendor/bin/pest' 'php --define k=v vendor/bin/pest' 'php -d memory_limit=1G artisan test'; do
+  check "test rule: $c" true "$(jq -rn --arg c "$c" --arg r "$trule" '$c | test($r; "i")')"
+done
+for c in 'bash my-suite-notes.sh' 'suite.sh' 'run-tests.shx' 'php artisan migrate' 'php -v' 'php script.php' 'php -d x=1 script.php' 'php -l vendor/bin/pest' 'php -r pest' 'php artisan test-data' 'php artisan test:foo'; do
+  check "test rule: $c is not a test" false "$(jq -rn --arg c "$c" --arg r "$trule" '$c | test($r; "i")')"
+done
+lrule=$(awk -F'\t' '$1 == "lint" && $2 ~ /bash/ {print $3}' "$table")
+check "lint rule: php -l" true "$(jq -rn --arg r "$lrule" '"php -l vendor/bin/pest" | test($r; "i")')"
 check "test rule: node a.js is not a test" false "$(jq -rn --arg r "$trule" '"node a.js; echo --test" | test($r)')"
 [ "$(awk -F'\t' '$1 == "install" && $3 ~ /composer/' "$table" | wc -l)" -eq 1 ] || { echo "FAIL composer install rule"; fails=$((fails + 1)); }
 

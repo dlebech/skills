@@ -14,7 +14,7 @@ tune.retry = 0;
 
 const timing = {
   version: 1, start: "2026-11-16T08:00:00Z", end: "2026-11-16T09:00:00Z", wall: 3600,
-  critical_path: { agent_wait: 3000, idle: 100 }, categories: { test: 50, model: 400 },
+  critical_path: { agent_wait: 3000, idle: 100 }, agent_wait_by: { test: 50, model: 2000, unseen: 950 }, categories: { test: 50, model: 400 },
   agents: [
     { name: "orchestrator", label: null, role: "orchestrator", task: null, kind: "claude", total: 3000, categories: { agent_wait: 3000 } },
     { name: "rss-t1", label: "impl-rss-t1", role: "impl", task: "t1", kind: "claude", total: 500, categories: { test: 50 } },
@@ -51,11 +51,13 @@ test("buildLine joins timing, resources and status; unmatched rows have nulls", 
   assert.deepEqual(l.tasks.map((t) => [t.id, t.cpu_s, t.peak_rss_mb]), [["t1", 60, 600], ["t9", null, null]]);
   assert.deepEqual(l.resources.programs["test runner"], { cpu_s: 30, peak_rss_mb: 80 });
   assert.equal(l.tokens.cache_read, 900);
+  assert.deepEqual(l.agent_wait_by, { test: 50, model: 2000, unseen: 950 });
 });
 
 test("buildLine with nothing known gives nulls, not a throw", () => {
   const l = buildLine({ dir: "/x/a/b", key: "k" }, null, null, null, 1);
   assert.equal(l.wall, null);
+  assert.equal(l.agent_wait_by, null);
   assert.equal(l.resources, null);
   assert.equal(l.tokens, null);
   assert.deepEqual(l.agents, []);

@@ -615,7 +615,8 @@ known is `null`:
 {"v": 1, "run": "<run directory>", "folder": "...", "branch": "...", "type": "feat", "topic": "...", "machine": null,
  "started": "<ISO>", "ended": "<ISO, timing end>", "closed": "<ISO, the closed marker's time, or the delete time>",
  "status": "<plan status at close>", "tasks_merged": 5, "tasks_planned": 5,
- "wall": 7200, "critical_path": {"agent_wait": 5000, "idle": 300, "done_wait": 1800}, "categories": {"test": 900, "model": 4000},
+ "wall": 7200, "critical_path": {"agent_wait": 5000, "idle": 300, "done_wait": 1800},
+ "agent_wait_by": {"model": 3000, "test": 1200, "review": 500, "unseen": 300}, "categories": {"test": 900, "model": 4000},
  "tasks": [{"id": "t1", "total": 900, "categories": {}, "cpu_s": 120.5, "peak_rss_mb": 800.0}],
  "agents": [{"name": "impl-x-t1", "role": "impl", "task": "t1", "kind": "claude", "total": 900, "categories": {},
              "cpu_s": 120.5, "peak_rss_mb": 800.0, "avg_rss_mb": 500.0}],
@@ -638,6 +639,10 @@ known is `null`:
 - `tokens.models` (from 2026-12-01) is the run's token split by program and model: its agents' `models` from
   `status.json` `tokens.by_agent` summed by (`kind`, `model`), each row's own `kind`, else its agent's.
   It is absent when no agent recorded models (older runs).
+- `agent_wait_by` (from 2026-12-10) is `timing.sh`'s split of the critical path's `agent_wait` by what the
+  orchestrator's agents were doing then: their categories, plus `unseen` when no agent session shows
+  activity (an agent between turns, a background job, a session not found). Its values sum to
+  `critical_path.agent_wait`. Older lines have no such field (or `null`); the stats view then shows no breakdown.
 - Agents are matched between timing (worktree names, labels like `impl-x-t1`) and resources (terminal names)
   by label or name; the orchestrator is the terminal with no parent. A task's `cpu_s` is its agents' sum and
   its `peak_rss_mb` the largest of theirs.

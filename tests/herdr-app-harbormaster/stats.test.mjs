@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseHistory, summaryOf, openSummaries, mergeRuns, acrossRuns, liveGroups, isRunProp, taskOfName, timingOrder, refreshTimings, cats, addCats, catTotal, tokenParts,
-  liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, foldQuiet, createSteady, sig2 } from "../../herdr-app/mods/harbormaster/statsdata.js";
+  liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, foldQuiet, createSteady, sig2, agentWaitParts, agentWaitText } from "../../herdr-app/mods/harbormaster/statsdata.js";
 import { tokenShort, tokenHeadline } from "../../herdr-app/mods/harbormaster/context.js";
 
 const line = (o) => JSON.stringify({ v: 1, folder: "/p/skills", branch: "b", type: "feat", started: "2026-11-01T10:00:00Z", wall: 100, critical_path: { model: 60, idle: 40 }, ...o });
@@ -502,4 +502,29 @@ test("steady: a machine with no rating yet passes through unsmoothed and seeds n
   assert.equal(st.snapshot(snap(true, 90)).terminals["m2/t2"].cpu, 90, "its first rated sample is not averaged with the unrated 0");
   const others = st.others([{ machine: "m2", pid: 1, cpu: 7, rssKb: 1234 }], snap(false, 0));
   assert.equal(others[0].rssKb, 1234);
+});
+
+test("agent_wait_by: carried from timing and from a history line, normalised; absent or not a map → null", () => {
+  const by = { model: 1800, test: "1200", review: 420, unseen: 180, lint: 0 };
+  assert.deepEqual(summaryOf(run, { ...timing, agent_wait_by: by }, res).agent_wait_by, { model: 1800, test: 1200, review: 420, unseen: 180 });
+  assert.equal(summaryOf(run, timing, res).agent_wait_by, null);
+  assert.equal(summaryOf(run, null, null).agent_wait_by, null);
+  const [h] = parseHistory(line({ run: "/r/w", agent_wait_by: by }));
+  assert.deepEqual(h.agent_wait_by, { model: 1800, test: 1200, review: 420, unseen: 180 });
+  assert.equal(parseHistory(line({ run: "/r/old" }))[0].agent_wait_by, null);
+  assert.equal(parseHistory(line({ run: "/r/n", agent_wait_by: null }))[0].agent_wait_by, null);
+  assert.equal(parseHistory(line({ run: "/r/a", agent_wait_by: [1, 2] }))[0].agent_wait_by, null);
+});
+
+test("agent wait line: biggest first, parts under 1% dropped, unseen named; none without the field or a wait", () => {
+  const by = { review: 420, model: 1800, unseen: 180, test: 1200, git: 20, agent_wait: 60 };
+  assert.equal(agentWaitText(by, 3680), "Agent wait 1h 1m: agents in model 30m, test 20m, review 7m, own sub-agents 1m; no agent seen 3m");
+  // Under a minute in seconds; only unseen: no "agents in"; no unseen: no semicolon.
+  assert.equal(agentWaitText({ model: 40, unseen: 5 }, 45), "Agent wait 45s: agents in model 40s; no agent seen 5s");
+  assert.equal(agentWaitText({ unseen: 300 }, 300), "Agent wait 5m: no agent seen 5m");
+  assert.equal(agentWaitText({ test: 3540, model: 60 }, 3600), "Agent wait 1h 0m: agents in test 59m, model 1m");
+  assert.deepEqual(agentWaitParts(by, 3680).map((p) => p.key), ["model", "test", "review", "unseen", "agent_wait"]);
+  assert.equal(agentWaitText(null, 3680), null);
+  assert.equal(agentWaitText(by, 0), null);
+  assert.equal(agentWaitText({}, 100), null);
 });

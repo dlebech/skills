@@ -4,7 +4,7 @@
 // history line. Pure helpers first (tests drive them), then the loading.
 
 import { exec, machines } from "herdr";
-import { loadTiming, cachedTiming, pruneTiming } from "./timing.js";
+import { loadTiming, cachedTiming, pruneTiming, CATEGORIES, durationText } from "./timing.js";
 import { attributeResources, taskResources } from "./attribute.js";
 import { recordedCounts } from "./data.js";
 
@@ -27,6 +27,35 @@ export function addCats(a, b) {
 }
 
 export const catTotal = (m) => Object.values(obj(m)).reduce((s, v) => s + num(v), 0);
+
+// timing.sh's agent_wait_by (the orchestrator's critical-path agent wait split by what its agents
+// were doing) as a category map, or null where it is missing: history lines and caches from before
+// it existed, which then show what they always did.
+const waitByOf = (m) => (m && typeof m === "object" && !Array.isArray(m) ? cats(m) : null);
+
+// "Agent wait 1h 7m: agents in model 30m, test 20m, review 7m, own sub-agents 1m; no agent seen 3m":
+// biggest first, parts under 1% of the wait left out, in whole minutes (seconds under one; "30m 0s"
+// beside "1h 7m" was noise). `unseen` is not something the agents did but time the orchestrator waited
+// with no agent session showing activity (an agent between turns, a background job, a session not
+// found), so it comes last, apart. Null when the run has no breakdown or no agent wait: no line.
+const WAIT_LABEL = { ...Object.fromEntries(CATEGORIES.map((c) => [c.key, c.label])), agent_wait: "own sub-agents", unseen: "no agent seen" };
+const shortDuration = (s) => {
+  if (s < 60) return `${Math.round(s)}s`;
+  const m = Math.round(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+};
+export function agentWaitParts(by, wait) {
+  if (!by || !(num(wait) > 0)) return null;
+  const parts = Object.entries(cats(by)).filter(([, v]) => v >= num(wait) / 100).sort((a, b) => b[1] - a[1]);
+  return parts.length ? parts.map(([key, secs]) => ({ key, secs, label: WAIT_LABEL[key] ?? key })) : null;
+}
+export function agentWaitText(by, wait) {
+  const parts = agentWaitParts(by, wait);
+  if (!parts) return null;
+  const text = (p) => `${p.label} ${shortDuration(p.secs)}`;
+  const doing = parts.filter((p) => p.key !== "unseen"), unseen = parts.find((p) => p.key === "unseen");
+  return `Agent wait ${shortDuration(wait)}: ${[doing.length ? `agents in ${doing.map(text).join(", ")}` : null, unseen ? text(unseen) : null].filter(Boolean).join("; ")}`;
+}
 
 function tokensOf(x) {
   if (!x || !(num(x.total) > 0)) return null;
@@ -64,7 +93,7 @@ export function fromHistory(x, machine = null) {
     run: String(x.run), folder: x.folder ?? null, branch: x.branch ?? String(x.run).split("/").pop(),
     type: x.type ?? null, topic: x.topic ?? null, started, ended: x.ended ?? null, closed: x.closed ?? null,
     status: x.status ?? null, tasks_merged: orNull(x.tasks_merged), tasks_planned: orNull(x.tasks_planned),
-    wall: num(x.wall), critical_path: cats(x.critical_path), categories: cats(x.categories),
+    wall: num(x.wall), critical_path: cats(x.critical_path), agent_wait_by: waitByOf(x.agent_wait_by), categories: cats(x.categories),
     tasks: arr(x.tasks).map(taskOf), agents: arr(x.agents).map(agentOf),
     tokens: tokensOf(x.tokens), resources: resourcesOfLine(x.resources), timed: true,
   };
@@ -104,7 +133,7 @@ export function summaryOf(run, timing, res) {
     started: startedOf(run, timing), ended: timing?.end ?? null,
     closed: isClosed(run) ? new Date(run.away.at).toISOString() : null,
     status: run.statusLine ?? null, tasks_merged: recordedCounts(run).done, tasks_planned: recordedCounts(run).planned,
-    wall: num(timing?.wall), critical_path: cats(timing?.critical_path), categories: cats(timing?.categories),
+    wall: num(timing?.wall), critical_path: cats(timing?.critical_path), agent_wait_by: waitByOf(timing?.agent_wait_by), categories: cats(timing?.categories),
     tasks, agents: all, tokens: tokensOf(run.tokens) ?? tokensOf(timing?.tokens), resources: resourcesOfLine(res), timed: Boolean(timing),
   };
 }

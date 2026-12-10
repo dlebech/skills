@@ -327,8 +327,12 @@ did each run cost. Numbers are right-aligned in fixed columns so they line up; d
   of the wall time, with working, done and idle time on hover; "no time data yet" when its session was not read), its tokens fresh-first like the
   card, short ("3.1M +92M": fresh tokens, that is input, output and cache writes, then the cache reads;
   the full breakdown on hover), its CPU time and memory peak (all its agents together). Every open run comes first (a resumed one too, whatever its start), then the 5 newest others; **+ N older runs** lists the rest of the past runs. Click a run for
-  the categories with shares, the effort (all agents' time, more than the wall time as they work in
-  parallel), CPU by program, and its tasks: each with its effort by category, CPU and memory peak; click
+  the categories with shares, what its agents were doing while the orchestrator waited on them ("Agent
+  wait 1h 7m: agents in model 30m, test 20m, review 7m, own sub-agents 1m; no agent seen 3m":
+  `timing.sh`'s `agent_wait_by`, biggest first, in whole minutes, parts under 1% left out; "no agent
+  seen", last, is time no agent session shows activity, such as an agent between turns or a background
+  job; also on hover of the legend's agent wait, under "+N more" too; runs timed before the breakdown existed show no such line), the effort (all agents' time,
+  more than the wall time as they work in parallel), CPU by program, and its tasks: each with its effort by category, CPU and memory peak; click
   a task for its agents, each with its role, time, CPU and peak. An agent's CPU includes the commands it
   started with `hc run`; its memory peak is its largest terminal's. A task's peak is its largest agent's.
 

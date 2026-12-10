@@ -6,7 +6,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { CATEGORIES, cachedTiming, durationText } from "./timing.js";
 import { resourcesOf, resourceSnapshot, otherProcesses, memText, HOT } from "./resources.js";
-import { openSummaries, mergeRuns, acrossRuns, liveGroups, createSteady, cachedHistory, catTotal, addCats, isRunProp,
+import { openSummaries, mergeRuns, acrossRuns, liveGroups, createSteady, cachedHistory, catTotal, addCats, isRunProp, agentWaitText,
   liveTable, groupProcesses, hottest, hottestText, timeSplit, recentRuns, QUIET_CPU } from "./statsdata.js";
 import { facts, orchestratorsOf, workersOf, captainOf } from "./live.js";
 import { props } from "herdr";
@@ -54,9 +54,12 @@ function catBar(t, id, m, h = 8, scale = 1) {
 }
 
 // The legend: the four biggest categories of 1% or more, biggest first; the rest on hover.
-function legend(t, id, m) {
+// `waitBy` (one run's agent_wait_by): the agent-wait item's tooltip says what the agents were doing.
+function legend(t, id, m, waitBy = null) {
   const split = timeSplit(m);
+  const waitTip = waitBy ? agentWaitText(waitBy, m?.agent_wait) : null;
   const item = (p) => h_flex().id(`${id}-l-${p.key}`).gap(5).items_center().text_size(NOTE + 0.5)
+    .when(p.key === "agent_wait" && Boolean(waitTip), (el) => el.tooltip(waitTip))
     .child(div().size(9).rounded(2).bg(colorOf(t, p.key)))
     .child(div().text_color(t.muted).child(LABEL[p.key] ?? p.key))
     .child(div().text_color(t.foreground).font_semibold().child(`${Math.round(p.pct)}%`))
@@ -64,7 +67,9 @@ function legend(t, id, m) {
   return h_flex().flex_wrap().gap_x(14).gap_y(3).px(2).items_center()
     .children(split.shown.map(item))
     .when(split.hidden.length > 0, (el) => el.child(div().id(`${id}-l-more`).text_size(NOTE).text_color(t.dim)
-      .tooltip(split.hidden.map((p) => `${LABEL[p.key] ?? p.key}: ${durationText(p.secs)} · ${p.pct < 1 ? "under 1%" : `${Math.round(p.pct)}%`}`).join("\n"))
+      // agent_wait under "+N more" (small, or not in the top four) keeps its breakdown on hover too.
+      .tooltip(split.hidden.map((p) => `${LABEL[p.key] ?? p.key}: ${durationText(p.secs)} · ${p.pct < 1 ? "under 1%" : `${Math.round(p.pct)}%`}`
+        + (p.key === "agent_wait" && waitTip ? `\n  ${waitTip}` : "")).join("\n"))
       .child(`+${split.hidden.length} more`)));
 }
 
@@ -222,10 +227,13 @@ function runDetail(view, t, s) {
   const effort = catTotal(s.categories);
   const split = timeSplit(s.critical_path);
   const line = (text) => div().text_size(NOTE + 0.5).text_color(t.muted).child(text);
+  // Only for runs whose timing has the breakdown; older history lines and caches show what they did.
+  const wait = agentWaitText(s.agent_wait_by, s.critical_path.agent_wait);
   return v_flex().gap(6).pl(21 + COL.tag).pt(2).pb(8)
-    .when(split.working > 0, (el) => el.child(legend(t, `run-${s.key}`, s.critical_path)))
+    .when(split.working > 0, (el) => el.child(legend(t, `run-${s.key}`, s.critical_path, s.agent_wait_by)))
     .when(!s.timed, (el) => el.child(line("Its time is being read from its session logs…")))
     .when(s.timed && split.working > 0, (el) => el.child(line(`Wall time ${durationText(s.wall)}: ${restText(split, Math.max(0, s.wall - split.working - split.done)).replaceAll(" · ", ", ")}`)))
+    .when(Boolean(wait), (el) => el.child(line(wait)))
     .when(effort > 0, (el) => el.child(line(`Effort: ${durationText(effort)} of agent time (agents work in parallel, so more than the wall time)`)))
     .when(Boolean(s.tokens), (el) => el.child(line(`Tokens: ${tokenHeadline(s.tokens)}, ${tokenText(s.tokens.total)} in total`)))
     .when(Boolean(res), (el) => el.child(line(`CPU time ${cpuShort(res.cpu_s)}${res.estimated ? " (estimated)" : ""} · memory peak ${mbText(res.peak_rss_mb)}, average ${mbText(res.avg_rss_mb)}`
