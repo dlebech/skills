@@ -61,7 +61,29 @@ test("the box's one button is the recommended option; N more counts the rest", (
   const box = find(crew(view, t), "crew-needs-box");
   assert.match(text(box), /★ Yes/);
   assert.doesNotMatch(text(box), /No/);
-  assert.match(text(find(box, "crew-box-more-dec-:a-toggle")), /2 more/);
+  assert.match(text(find(box, "crew-box-more-dec-:a-toggle")), /3 more/, "No, Reply and Open captain");
+});
+
+test("with a captain running and a recommended option, the box's title and its unfolded Open captain both focus the captain", () => {
+  globalThis.__herdrTerminals = [captain];
+  view.decisions = [decision("a")];
+  globalThis.__herdrRun = [];
+  const focused = () => globalThis.__herdrRun.filter(([n, a]) => n === "agent.focus" && a.terminal === "cap").length;
+  let box = find(crew(view, t), "crew-needs-box");
+  assert.equal(find(box, "crew-box-more-dec-:a-open"), null, "folded: only the recommended option");
+  find(box, "crew-box-dec-:a-title").click({}, cx);
+  find(box, "crew-box-more-dec-:a-toggle").click({}, cx);
+  box = find(crew(view, t), "crew-needs-box");
+  const open = find(box, "crew-box-more-dec-:a-open");
+  assert.equal(text(open), "Open captain");
+  open.click({}, cx);
+  assert.equal(focused(), 2);
+});
+
+test("with no captain, the box's title is not a link", () => {
+  view.decisions = [decision("a")];
+  const title = find(find(crew(view, t), "crew-needs-box"), "crew-box-dec-:a-title");
+  assert.ok(!title.click, "no click handler");
 });
 
 test("with no captain, a decision that names no run offers Start captain", () => {

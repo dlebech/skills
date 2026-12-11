@@ -421,7 +421,8 @@ const decisionAge = (it, now) => (it.since ? `captain · ${ageText(now - it.sinc
 
 // The open decision, as the box: its question in full, its Blocks line, and one button
 // (queue.js decisionAction): the recommended option, Open captain or Start captain; "N more"
-// unfolds the other options and Reply, whose answers go as the Bridge's queue sends them.
+// unfolds the other options, Reply, whose answers go as the Bridge's queue sends them, and Open
+// captain. With a captain running its title opens it too, as a run's box title opens its orchestrator.
 function decisionCard(m, it) {
   const { view, t, ctx, now, cap } = m;
   const edge = edgeColor(t, "blocked");
@@ -430,20 +431,26 @@ function decisionCard(m, it) {
   const more = unfolded(view, key, false);
   const act = decisionAction(it, { captain: Boolean(cap.terminal), unreachable: runUnreachable(it, ctx) });
   const a = answerParts(view, t, it, ctx, "box");
+  const openCap = () => focusAgent(cap.terminal.address);
+  const openBtn = cap.terminal ? actionButton(t, `${key}-open`, "Open captain", "Focus the captain's terminal", openCap, act.kind === "open") : null;
   const main = act.kind === "answer" ? a.optionButton(act.option)
-    : act.kind === "open" ? (cap.terminal ? actionButton(t, `${key}-open`, "Open captain", "Focus the captain's terminal", () => focusAgent(cap.terminal.address), true) : a.replyBtn || null)
+    : act.kind === "open" ? (openBtn ?? a.replyBtn ?? null)
     : actionButton(t, `${key}-start`, "Start captain", "No captain is running: pick the folder to start it in", () => openStartCaptain(), true);
-  const others = it.options.filter((_o, i) => act.kind !== "answer" || i !== act.option).length + (a.replyBtn && main !== a.replyBtn && act.kind !== "start-captain" ? 1 : 0);
+  const others = it.options.filter((_o, i) => act.kind !== "answer" || i !== act.option).length + (a.replyBtn && main !== a.replyBtn && act.kind !== "start-captain" ? 1 : 0)
+    + (openBtn && main !== openBtn ? 1 : 0);
   const extra = act.kind === "start-captain" ? 0 : others;
   const moreLink = quietLink(t, `${key}-toggle`, more ? "less" : `${extra} more`, more ? "Show only the main button" : "Every option, and a reply of your own", toggleFold(view, key, more));
   const blocks = queueLines(it).find((x) => x.key === "blocks");
-  const all = h_flex().flex_wrap().gap(6).items_center().children(it.options.map((_o, i) => a.optionButton(i))).when(Boolean(a.replyBtn), (el) => el.child(a.replyBtn));
+  const all = h_flex().flex_wrap().gap(6).items_center().children(it.options.map((_o, i) => a.optionButton(i))).when(Boolean(a.replyBtn), (el) => el.child(a.replyBtn))
+    .when(Boolean(openBtn), (el) => el.child(openBtn));
   const input = a.input && div().id(`${key}-reply`).on_click((_e, cx) => cx.stop_propagation()).child(a.input);
   return v_flex().id("crew-needs-box").relative().overflow_hidden().flex_none().min_w(0).gap(6).pl(PAD + 3).pr(PAD).pt(7).pb(8).rounded(6)
     .bg(edge + look.tint).border(1).border_color(edge + look.border)
     .child(div().absolute().left(0).top(0).bottom(0).w(look.bar).bg(edge))
     .child(v_flex().gap(1).min_w(0)
-      .child(div().id(`crew-box-${it.id}-title`).min_w(0).text_size(12.5).font_semibold().text_color(t.foreground).child(it.title))
+      .child(div().id(`crew-box-${it.id}-title`).min_w(0).text_size(12.5).font_semibold().text_color(t.foreground).cursor_default()
+        .when(Boolean(cap.terminal), (el) => el.cursor_pointer().tooltip("Click to open the captain").on_click(openCap))
+        .child(it.title))
       .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(decisionAge(it, now) ?? "captain"))
       .when(Boolean(blocks), (el) => el.child(div().min_w(0).text_size(11).text_color(t.muted)
         .child(h_flex().gap(4).child(div().flex_none().font_semibold().text_color(t.blocked).child("Blocks")).child(div().flex_1().min_w(0).child(blocks.text))))))
