@@ -106,14 +106,30 @@ test("Start with a folder text that names no listed folder says to pick one", as
   assert.ok(!execs.some(([cmd]) => cmd === "bash"));
 });
 
-test("Enter in the description starts it too", async () => {
+test("Ctrl+Enter in the description starts it", async () => {
   const view = dialog(noSpace);
   const cx = callCx();
-  view.nr.text.handlers.submit({}, cx);
+  view.nr.text.handlers.submit({ secondary: true }, cx);
   cx.stale = true;
   await settle();
   assert.deepEqual(rejections, []);
   assert.equal(globalThis.__herdrClosed, "ov1");
+});
+
+// Enter and Shift+Enter in the description are a new line: one, whether or not the textarea already put it in.
+test("Enter and Shift+Enter in the description add one new line and start nothing", async () => {
+  for (const [ev, hostAdds] of [[{}, false], [{}, true], [{ shift: true }, false], [{ shift: true }, true]]) {
+    const view = dialog(noSpace, "first");
+    const nr = view.nr;
+    nr.text.replace = (s) => nr.text.set_value(nr.text.value() + s); // the cursor is at the end
+    nr.text.selected_range = () => ({ start: nr.text.value().length, end: nr.text.value().length });
+    if (hostAdds) { nr.text.set_value("first\n"); nr.text.handlers.change({}, callCx()); }
+    nr.text.handlers.submit(ev, callCx());
+    await settle();
+    assert.equal(nr.text.value(), "first\n", hostAdds ? "the textarea's own newline is kept, none added" : "a newline is added");
+    assert.ok(!execs.some(([cmd]) => cmd === "bash"), "nothing started");
+    assert.equal(globalThis.__herdrClosed, null);
+  }
 });
 
 test("Start without a description asks for one", async () => {

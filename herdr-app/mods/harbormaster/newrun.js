@@ -237,7 +237,17 @@ export function initNewRun(view, cx) {
   nr.profile = InputState.new({ placeholder: "implementer=sonnet reviewer=opus specialist=opus autonomy=L1" });
   nr.where = InputState.new({ placeholder: "Type to find a folder" });
   nr.text.set_value(String(p.input ?? ""));
-  nr.text.on("submit", (_e, cx) => start(view, cx));
+  // Enter and Shift+Enter are a new line, so a longer description is never started by accident:
+  // Start is the button, or Ctrl+Enter (Cmd+Enter on macOS). The textarea may have put that newline
+  // in itself (a change in the same keypress, just before): then it stands, else one goes in here.
+  let changedAt = 0;
+  nr.text.on("change", () => { changedAt = Date.now(); });
+  nr.text.on("submit", (e, cx) => {
+    if (e?.secondary) return start(view, cx);
+    const at = nr.text.selected_range?.()?.start ?? 0;
+    if (!(Date.now() - changedAt < 20 && nr.text.value()[at - 1] === "\n")) nr.text.replace("\n");
+    cx.notify();
+  });
   nr.profile.on("submit", (_e, cx) => start(view, cx));
   nr.profile.on("change", (_e, cx) => { nr.error = null; cx.notify(); }); // its suggestions follow the typing
   nr.where.on("submit", (_e, cx) => (nr.open && shownList(nr).length ? choose(view, shownList(nr)[nr.sel], cx) : start(view, cx, true)));
