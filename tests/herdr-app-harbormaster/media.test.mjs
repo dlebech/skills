@@ -13,7 +13,7 @@ import { makeCopier } from "../../herdr-app/mods/harbormaster/media.js";
 function fakeExec(remote) {
   return async (cmd, args, opts = {}) => {
     if (opts.on) remote.push(args[1]);
-    const r = spawnSync(cmd, args, { encoding: "utf8" });
+    const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     return { code: r.status, stdout: r.stdout, stderr: r.stderr };
   };
 }
@@ -34,6 +34,28 @@ test("a file named two ways is copied from the other machine once", async () => 
     assert.deepEqual(readFileSync(a.abs), readFileSync(`${dir}/shared/proof/shot.png`));
     assert.equal(remote.filter((s) => s.includes("base64")).length, 1, "one base64 copy over the connection");
     assert.equal(readdirSync(a.abs.slice(0, a.abs.lastIndexOf("/"))).length, 1);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("a clip over 1 MiB is copied in parts, since writeTextFile takes at most 1 MiB", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "hm-media-"));
+  try {
+    const dir = join(tmp, "root/skills/demo"), home = join(tmp, "home");
+    spawnSync("mkdir", ["-p", `${dir}/shared/proof`, home]);
+    const bytes = Buffer.alloc(2_500_000);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7919) & 255;
+    writeFileSync(`${dir}/shared/proof/demo.mp4`, bytes);
+    const writes = [];
+    const writeTextFile = async (p, s) => {
+      if (Buffer.byteLength(s) > 1024 * 1024) throw new Error("`herdr.writeTextFile`: Text file exceeds 1 MiB");
+      writes.push(p); writeFileSync(p, s);
+    };
+    const copy = makeCopier({ exec: fakeExec([]), writeTextFile, home });
+    const m = await copy({ dir, machine: "box" }, "demo.mp4");
+    assert.equal(m.state, "ready");
+    assert.ok(writes.length > 1, "more than one part");
+    assert.deepEqual(readFileSync(m.abs), bytes);
+    assert.equal(readdirSync(m.abs.slice(0, m.abs.lastIndexOf("/"))).length, 1, "the parts are gone");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
