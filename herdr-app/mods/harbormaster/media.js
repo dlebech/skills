@@ -54,13 +54,17 @@ const LOCAL = [
   STALE,
 ].join("\n");
 const HAVE = 'mkdir -p "$1" && [ -s "$1/$2" ]';
+// $4 is the parts' common prefix; their names (.000, .001, …) sort in order.
 const FROM_B64 = [
-  'base64 -d < "$4" > "$1/$2.tmp$$" 2>/dev/null || base64 -D < "$4" > "$1/$2.tmp$$"; r=$?',
-  'rm -f "$4"',
+  'cat -- "$4".* | base64 -d > "$1/$2.tmp$$" 2>/dev/null || cat -- "$4".* | base64 -D > "$1/$2.tmp$$"; r=$?',
+  'rm -f -- "$4".*',
   // A cut-off or changed file decodes without error but is the wrong size.
   'if [ $r = 0 ] && [ "$(wc -c < "$1/$2.tmp$$")" -eq "$5" ]; then mv -- "$1/$2.tmp$$" "$1/$2"; else rm -f -- "$1/$2.tmp$$"; echo "copy is not the size it should be" >&2; exit 1; fi',
   STALE,
 ].join("\n");
+
+// writeTextFile takes at most 1 MiB, so the base64 goes in as parts under that (ASCII: a char is a byte).
+const PART = 1_000_000;
 
 // deps: { exec, writeTextFile, home }. Returns copy({dir, machine}, rel) →
 // { state: "ready", path (under the app's home, for image()), abs, size } | { state: "large", size };
@@ -87,10 +91,12 @@ export function makeCopier({ exec, writeTextFile, home }) {
     if ((await exec("sh", ["-c", HAVE, "sh", folder, name])).code === 0) return out;
     const b64 = await exec("sh", ["-c", 'base64 < "$1" | tr -d "\\n"', "sh", src], { on, timeout: 120000 });
     if (b64.code !== 0) throw new Error(b64.stderr.trim() || `base64 failed on ${on}`);
-    // writeTextFile only writes text, so the base64 goes in as a temporary file and is decoded.
+    // writeTextFile only writes text, so the base64 goes in as temporary parts and is decoded.
     const tmp = `${folder}/${name}.b64.${Math.random().toString(36).slice(2, 8)}`;
-    try { await writeTextFile(tmp, b64.stdout, null); }
-    catch (e) { await exec("rm", ["-f", tmp]).catch(() => {}); throw e; }
+    try {
+      for (let i = 0; i * PART < b64.stdout.length; i++)
+        await writeTextFile(`${tmp}.${String(i).padStart(3, "0")}`, b64.stdout.slice(i * PART, (i + 1) * PART), null);
+    } catch (e) { await exec("sh", ["-c", 'rm -f -- "$1".*', "sh", tmp]).catch(() => {}); throw e; }
     const r = await exec("sh", ["-c", FROM_B64, "sh", folder, name, key, tmp, String(size)]);
     if (r.code !== 0) throw new Error(r.stderr.trim() || "could not decode the copy");
     return out;
