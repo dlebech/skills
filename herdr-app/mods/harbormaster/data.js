@@ -1451,29 +1451,31 @@ async function mark(run, how) {
 // working through a machine's runs, never takes a run that is active again. The rm is
 // guarded so it only ever removes a run directory under the runs root.
 const DELETE = [
-  'd=$1 folder=$2 branch=$3 terminal=$4 marked=$5',
+  'd=$1 folder=$2 branch=$3 terminal=$4 marked=$5 discard=$6',
   'root="${HERDR_ORCHESTRATION_ROOT:-$HOME/.herdr/hc-orchestration}"',
   'case "$d" in "$root"/*/*) ;; *) echo "not a run directory: $d" >&2; exit 2;; esac',
   '[ -f "$d/orchestrator.json" ] || { echo "not a run directory: $d" >&2; exit 2; }',
   'resumed() { echo "it was resumed since; it is no longer closed" >&2; exit 4; }',
   '[ -z "$marked" ] || [ -e "$d/closed" ] || resumed',
   '[ -z "$terminal" ] || [ "$(jq -r ".terminal // empty" "$d/orchestrator.json" 2>/dev/null)" = "$terminal" ] || resumed',
-  'for r in "$folder" "$folder"/*/; do',
+  // A discard: only while the run has no spec; it made no worktree, so a checkout of its branch is the user's own.
+  'if [ -n "$discard" ]; then [ ! -e "$d/spec.md" ] || { echo "its orchestrator has written the spec since: it can be resumed now" >&2; exit 4; }',
+  'else for r in "$folder" "$folder"/*/; do',
   '  [ -e "$r/.git" ] || continue',
   '  if git -C "$r" worktree list --porcelain 2>/dev/null | grep -qxF "branch refs/heads/$branch"; then',
   '    echo "its worktrees are still there: resume it and close it again to clean them up, then delete it" >&2; exit 3',
   '  fi',
-  'done',
+  'done; fi',
   'rm -rf -- "$d" && rmdir -- "${d%/*}" 2>/dev/null; exit 0',
 ].join("\n");
 
 // cx: the caller's spawn cx, which times the wait for the history (see deleteWait). `historyTried`:
 // deleteRuns already waited for it, so it is not waited on again.
-export async function deleteRun(run, { cx = null, historyTried = false } = {}) {
+export async function deleteRun(run, { cx = null, historyTried = false, discard = false } = {}) {
   // Its summary goes to the history first, if not there; the delete goes ahead if that fails or takes too long.
   if (!historyTried) await writeHistoryBeforeDelete(run, { cx });
   const out = await exec("sh", ["-c", DELETE, "sh", run.dir, run.folder ?? "", run.branch,
-    run.localTerminal ?? "", run.away?.how === "closed" ? "1" : ""], { on: run.machine });
+    run.localTerminal ?? "", run.away?.how === "closed" ? "1" : "", discard ? "1" : ""], { on: run.machine });
   if (out.code !== 0) throw new Error((out.stderr || "could not delete the run directory").trim());
   // The run's copied proof images go with it (they are on this computer whichever machine it ran on).
   await exec("sh", dropCacheArgs(appHome(), run.machine, run.dir)).catch(() => {});
@@ -1508,11 +1510,15 @@ export async function deleteRuns(runs, { cx = null } = {}) {
 }
 
 // Discards a run that never got going (unstarted, its orchestrator gone): its run directory
-// goes, as deleteRun takes it, guards and all, but with no history line, since no work was done;
-// then its tab, if one is left, closes. Start the work again from New run.
+// goes, as deleteRun takes it, with no history line, since no work was done; then the tab that
+// still shows its orchestrator's terminal closes, and no other (a tab whose orchestrator pane was
+// closed may hold the user's other panes). It refuses once the orchestrator is back, as when
+// revive.js resumed it after a restart while the confirm was open, and once the spec is there
+// (DELETE). Start the work again from New run.
 export async function discardRun(run) {
-  const tab = tabOf(run);
-  await deleteRun(run, { historyTried: true });
+  if (!run.unstarted || orchestratorState(run, facts()) !== "gone") throw new Error("its orchestrator is back: it is no longer a run to discard");
+  const tab = liveTabOf(run);
+  await deleteRun(run, { historyTried: true, discard: true });
   if (tab) command("tab.close", { id: tab, confirmed: true });
 }
 

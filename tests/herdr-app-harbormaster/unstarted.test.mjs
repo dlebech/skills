@@ -13,6 +13,7 @@ import { resetShared } from "herdr";
 import { loadRuns, cachedRuns, discardRun } from "../../herdr-app/mods/harbormaster/data.js";
 import { assess } from "../../herdr-app/mods/harbormaster/attention.js";
 import { needActions } from "../../herdr-app/mods/harbormaster/needaction.js";
+import { actionsOf } from "../../herdr-app/mods/harbormaster/cardparts.js";
 
 let root;
 
@@ -25,7 +26,7 @@ beforeEach(() => {
     return { code: r.status, stdout: r.stdout, stderr: r.stderr };
   };
 });
-afterEach(() => { delete globalThis.__herdrRun; rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { delete globalThis.__herdrRun; delete globalThis.__herdrPanes; delete globalThis.__herdrTerminals; rmSync(root, { recursive: true, force: true }); });
 
 // A run as init-run.sh leaves it, running; with its spec once the orchestrator drafted it.
 function newRun(branch, { spec = false } = {}) {
@@ -58,10 +59,59 @@ test("its orchestrator gone, the Needs-you box offers Discard, not Resume", asyn
   assert.deepEqual(box(byBranch(runs, "drafted")).actions.map((a) => a.kind), ["resume"]);
 });
 
-test("Discard deletes the run directory and closes its tab", async () => {
+test("the card offers Discard once gone, Delete once closed, and the usual buttons for a run with its spec", async () => {
+  newRun("early"); newRun("drafted", { spec: true });
+  const { runs } = await loadRuns();
+  const early = byBranch(runs, "early"), drafted = byBranch(runs, "drafted");
+  assert.deepEqual(actionsOf(early, "gone", false), ["discard"]);
+  assert.deepEqual(actionsOf({ ...early, away: { how: "parked" } }, "gone", false), ["discard"]);
+  assert.deepEqual(actionsOf(early, "gone", true), ["delete"]);
+  // Still starting: it may yet write its spec.
+  assert.deepEqual(actionsOf(early, "working", false), ["park", "close"]);
+  assert.deepEqual(actionsOf(drafted, "gone", false), ["resume", "park", "close"]);
+});
+
+test("Discard deletes the run directory and closes the tab that still shows its orchestrator", async () => {
+  const dir = newRun("early");
+  globalThis.__herdrPanes = [{ terminal: "t-early", tab: "tab-7" }];
+  const { runs } = await loadRuns();
+  await discardRun(byBranch(runs, "early"));
+  assert.equal(existsSync(dir), false);
+  assert.deepEqual(globalThis.__herdrRun, [["tab.close", { id: "tab-7", confirmed: true }]]);
+});
+
+test("with no pane showing its orchestrator, Discard closes no tab: orchestrator.json's tab may hold other panes", async () => {
   const dir = newRun("early");
   const { runs } = await loadRuns();
   await discardRun(byBranch(runs, "early"));
   assert.equal(existsSync(dir), false);
-  assert.deepEqual(globalThis.__herdrRun, [["tab.close", { id: "tb-early", confirmed: true }]]);
+  assert.deepEqual(globalThis.__herdrRun, []);
+});
+
+test("Discard refuses once its orchestrator is back, as after revive.js resumed it while the confirm was open", async () => {
+  const dir = newRun("early");
+  globalThis.__herdrPanes = [{ terminal: "t-early", tab: "tab-7" }];
+  const { runs } = await loadRuns();
+  globalThis.__herdrTerminals = [{ address: "t-early", state: "live", status: "working" }];
+  await assert.rejects(discardRun(byBranch(runs, "early")), /no longer a run to discard/);
+  assert.equal(existsSync(dir), true);
+  assert.deepEqual(globalThis.__herdrRun, []);
+});
+
+test("Discard refuses once spec.md is there, though the run was read without it", async () => {
+  const dir = newRun("early");
+  const { runs } = await loadRuns();
+  writeFileSync(join(dir, "spec.md"), "# Spec\n");
+  await assert.rejects(discardRun(byBranch(runs, "early")), /written the spec since/);
+  assert.equal(existsSync(dir), true);
+});
+
+test("Discard goes ahead while the user has the run's branch checked out: it made no worktree", async () => {
+  const dir = newRun("early");
+  const git = (...a) => assert.equal(spawnSync("git", ["-C", join(root, "work"), ...a], { encoding: "utf8" }).status, 0, a.join(" "));
+  git("init", "-q", "-b", "early");
+  git("-c", "user.name=kim", "-c", "user.email=kim@example.com", "commit", "-q", "--allow-empty", "-m", "x");
+  const { runs } = await loadRuns();
+  await discardRun(byBranch(runs, "early"));
+  assert.equal(existsSync(dir), false);
 });

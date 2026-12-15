@@ -156,7 +156,7 @@ export function tasksText(r, counts, stages) {
 // finished run may still wait on review or QA), Resume, Park and Close once it is gone,
 // Resume and Close once parked, Resume and Delete once closed. A run that never got going
 // (unstarted: no spec.md) has nothing to resume: Discard once gone, Delete once closed.
-function actionsOf(r, orch, closed) {
+export function actionsOf(r, orch, closed) {
   if (r.unstarted && (closed || orch === "gone")) return closed ? ["delete"] : ["discard"];
   if (closed) return ["resume", "delete"];
   if (isParked(r)) return ["resume", "close"];

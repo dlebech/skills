@@ -81,20 +81,23 @@ function reef(view, t, motion, r, ctx, att, now) {
   const f = runFacts(r, ctx);
   const need = needsYouNow(r, ctx, att);
   const parked = isParked(r);
-  const resumable = parked || (orch === "gone" && r.phase !== "finished");
+  // A run that never got going (no spec.md) has nothing to resume: a click opens its pane, whose Needs-you box offers Discard.
+  const unstarted = r.unstarted && (parked || orch === "gone");
+  const resumable = !unstarted && (parked || (orch === "gone" && r.phase !== "finished"));
   const asking = view.confirm?.key === r.key && view.confirm.action === "resume";
   const workers = workersOf(r.terminal, ctx);
   const prs = prsOf(r) ?? [];
   const path = mergePath(pathInput(r, f, f.stages));
   const focusOrch = (_e, cx) => {
-    if (resumable) { view.confirm = { key: r.key, action: "resume" }; cx?.notify(); }
+    if (unstarted) openOverlay({ mod: "harbormaster", kind: "dialog", width: 560, height: 700, props: runProps(r) });
+    else if (resumable) { view.confirm = { key: r.key, action: "resume" }; cx?.notify(); }
     // Opening a run from its ship reads its PRs when they are over a minute old (markOpened).
     else if (orch !== "gone") { markOpened(r); focusAgent(r.terminal); }
   };
   // The same line the Crew's row says, so the two agree.
   const { lead, tone } = rowLead(att, now);
-  const leadText = parked ? "Parked · click to resume" : resumable ? "Orchestrator gone · click to resume" : lead;
-  const leadColor = resumable ? t.muted : tone === "amber" ? AMBER(t) : tone === "pass" ? PASS(t) : tone === "blocked" ? t.blocked : t.muted;
+  const leadText = unstarted ? "Never started · click to discard" : parked ? "Parked · click to resume" : resumable ? "Orchestrator gone · click to resume" : lead;
+  const leadColor = resumable || unstarted ? t.muted : tone === "amber" ? AMBER(t) : tone === "pass" ? PASS(t) : tone === "blocked" ? t.blocked : t.muted;
   // The run's primary action; a picker or confirm needs more room than a reef has, so those open the run's pane.
   const items = need && !parked ? needItemsOf(r, ctx, att) : [];
   const p = primaryOf(items);
