@@ -2,7 +2,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { taskTone, taskAgents, shownStage, isParked, putAway, resumeRun, deleteRun } from "./data.js";
+import { taskTone, taskAgents, shownStage, isParked, putAway, resumeRun, deleteRun, discardRun } from "./data.js";
 import { openUrl, orchestratorState } from "./live.js";
 import { plural, shortRef, stateText, TYPE } from "./ui.js";
 import { tokenText, tokenHeadline } from "./context.js";
@@ -154,8 +154,10 @@ export function tasksText(r, counts, stages) {
 
 // What a card offers: Park and Close while its orchestrator runs, finished or not (a
 // finished run may still wait on review or QA), Resume, Park and Close once it is gone,
-// Resume and Close once parked, Resume and Delete once closed.
-function actionsOf(r, orch, closed) {
+// Resume and Close once parked, Resume and Delete once closed. A run that never got going
+// (unstarted: no spec.md) has nothing to resume: Discard once gone, Delete once closed.
+export function actionsOf(r, orch, closed) {
+  if (r.unstarted && (closed || orch === "gone")) return closed ? ["delete"] : ["discard"];
   if (closed) return ["resume", "delete"];
   if (isParked(r)) return ["resume", "close"];
   if (orch === "gone") return ["resume", "park", "close"];
@@ -167,6 +169,7 @@ export const ACTION = {
   close: { label: "Close", tip: "Close this run for good: its orchestrator ends its agents, deletes the run's worktrees once their code is pushed, and closes its tab; it can still be resumed" },
   delete: { label: "Delete", tip: "Delete this run for good: its run directory goes, so it leaves Harbormaster and can't be resumed; branches and PRs stay" },
   resume: { label: "Resume", tip: "Start a new orchestrator that picks this run up where it stopped" },
+  discard: { label: "Discard", tip: "Its orchestrator stopped before it wrote the spec, so there is nothing to resume: delete the run and close its tab; start it again from New run" },
 };
 
 // The question a card asks before acting, naming what is left.
@@ -177,6 +180,7 @@ function confirmText(r, action, counts) {
   const clean = "Its orchestrator pushes what isn't pushed, deletes the worktrees and closes its tab; branches and PRs stay.";
   if (action === "close") return r.phase === "finished" ? `Close ${r.branch}? ${clean}`
     : `Close ${r.branch} for good, unfinished?${left ? ` ${left}.` : ""} ${clean}`;
+  if (action === "discard") return `Discard ${r.branch}? Its orchestrator stopped before it wrote the spec, so there is nothing to resume: its run directory goes and its tab closes. Start it again from New run.`;
   if (action === "delete") return `Delete ${r.branch} for good? Its run directory goes: spec, plan, decisions and status, so it can't be resumed. This can't be undone. Branches and PRs stay on git and GitHub.`;
   return `Resume ${r.branch}? A new orchestrator starts in ${r.repo}${r.machine ? ` on ${r.machine}` : ""}, restarting unfinished tasks.`;
 }
@@ -210,7 +214,7 @@ export function actionButton(t, id, label, tip, onClick, primary = false) {
     .child(label);
 }
 
-const BUSY = { delete: "Deleting…", park: "Parking…", close: "Closing…" };
+const BUSY = { delete: "Deleting…", discard: "Discarding…", park: "Parking…", close: "Closing…" };
 
 // The card's buttons, or, after one is clicked, its question with a confirm and Cancel,
 // or, while the confirmed action runs, what it is doing with the buttons dimmed.
@@ -232,7 +236,7 @@ export function actionRow(view, t, r, orch, closed, counts) {
       (cx) => set(cx, { key: r.key, action: a }), a === "resume")));
 }
 
-// The question a card asks before `asking` (park, close, delete, resume) with its confirm and
+// The question a card asks before `asking` (park, close, delete, discard, resume) with its confirm and
 // Cancel, and the confirmed action. `id` keeps the action row's and the need box's apart.
 export function confirmBlock(view, t, r, orch, counts, asking, id) {
   const set = (cx, value) => { view.confirm = value; view.actionError = null; view.actionNote = null; cx.notify(); };
@@ -255,6 +259,7 @@ export function confirmBlock(view, t, r, orch, counts, asking, id) {
       };
       try {
         if (asking === "delete") await deleteRun(r, { cx });
+        else if (asking === "discard") await discardRun(r);
         else {
           const note = await putAway(r, asking === "park" ? "parked" : "closed", orch);
           if (note) setNote(view, `${r.branch}: ${note}`);

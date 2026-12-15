@@ -75,6 +75,10 @@ list_runs() {
         orchestrator="$terminal $state"
         [ "$state" != blocked ] || dialog=$(hc get "$terminal" --json 2>/dev/null | jq -r '.status.msg // empty')
       fi
+      # Gone before it drafted spec.md (the user closed a new run at once): a Resume has nothing to pick up.
+      if [ ! -e "$dir/spec.md" ] && { [ -z "$state" ] || [ "$state" = lost ]; }; then
+        orchestrator+="; never started: no spec.md, so there is nothing to resume"
+      fi
     fi
 
     messages=$(unhandled_messages "$dir" | while read -r f; do printf '%s ' "${f##*/}"; done)

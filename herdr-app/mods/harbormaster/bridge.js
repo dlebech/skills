@@ -73,17 +73,19 @@ export function doneBlock(view, t, runs, ctx, narrow) {
     .when(open, (el) => el.children(runs.map((r) => runLine(view, t, r, ctx, "done", narrow, true))));
 }
 
-// Parked: a row per run (name, type, how long, what it waits on, Resume, a chevron to its card).
+// Parked: a row per run (name, type, how long, what it waits on, Resume, or Discard for one that never got going, a chevron to its card).
 export function parkedBlock(view, t, runs, ctx) {
   const row = (r) => {
     const key = foldKey("parked", r);
     const open = Boolean(view.bridgeOpen?.has(key));
     const { age, waits } = parkedRowText(r, attOf(r, ctx));
     const name = runName(r.branch, r.topic);
-    const asking = view.confirm?.key === r.key && view.confirm.action === "resume" && !view.confirm.box;
+    // A run parked before its orchestrator wrote the spec has nothing to resume: Discard instead.
+    const act = r.unstarted ? "discard" : "resume";
+    const asking = view.confirm?.key === r.key && view.confirm.action === act && !view.confirm.box;
     const busy = Boolean(view.busy?.[r.key]);
-    const resume = actionButton(t, `bridge-resume-${r.key}`, ACTION.resume.label, ACTION.resume.tip,
-      busy ? null : (cx) => { view.confirm = { key: r.key, action: "resume" }; view.actionError = null; view.actionNote = null; cx.notify(); }, true);
+    const resume = actionButton(t, `bridge-${act}-${r.key}`, ACTION[act].label, ACTION[act].tip,
+      busy ? null : (cx) => { view.confirm = { key: r.key, action: act }; view.actionError = null; view.actionNote = null; cx.notify(); }, true);
     const line = h_flex().id(`bridge-parked-${r.key}`).flex_none().gap(8).px(10).py(7).items_center().rounded(6).bg(t.surface).cursor_pointer()
       .hover((st) => st.bg(t.raised)).on_click((_e, cx) => { setOpen(view, toggleOpen(view.bridgeOpen, key)); cx.notify(); })
       .child(v_flex().flex_1().min_w(0).gap(2)
@@ -95,7 +97,7 @@ export function parkedBlock(view, t, runs, ctx) {
       .child(resume)
       .child(chevron(t, open));
     return v_flex().id(`bridge-parked-item-${r.key}`).flex_none().gap(6).child(line)
-      .when(asking && !open, (el) => el.child(confirmBlock(view, t, r, runFacts(r, ctx).orch, { done: 0, planned: 0 }, "resume", `bridge-${r.key}`)))
+      .when(asking && !open, (el) => el.child(confirmBlock(view, t, r, runFacts(r, ctx).orch, { done: 0, planned: 0 }, act, `bridge-${r.key}`)))
       .when(open, (el) => el.child(card(view, t, r, ctx, true)));
   };
   return v_flex().id("bridge-parked").flex_none().gap(4)

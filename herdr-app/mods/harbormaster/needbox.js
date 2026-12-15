@@ -213,6 +213,7 @@ export function needButton(view, t, r, f, x, id, where, primary) {
     case "report": return pathLink(t, r, id, x.path, x.label);
     case "close": return actionButton(t, id, x.label, ACTION.close.tip, confirm("close"), primary);
     case "resume": return actionButton(t, id, x.label, ACTION.resume.tip, confirm("resume"), primary);
+    case "discard": return actionButton(t, id, x.label, ACTION.discard.tip, confirm("discard"), primary);
     case "proof": return actionButton(t, id, x.label, where === "pane" ? "Show every claim, the first worth a look unfolded" : "Open this run's pane with its claims unfolded", (cx) => {
       // Opening it is reading it: the box then says what to do next (needaction.js).
       markProofRead(r);
@@ -407,7 +408,7 @@ export function needLines(view, t, r, f, items, where, underQuestion = false, ta
   });
 }
 
-// A Close or Resume clicked in this need box, confirmed here rather than in the action row at
+// A Close, Resume or Discard clicked in this need box, confirmed here rather than in the action row at
 // the bottom, which a long pane may have scrolled away; null otherwise.
 export const boxConfirm = (view, t, r, f, where) => (view.confirm?.key === r.key && view.confirm.box === where && !view.busy?.[r.key]
   ? confirmBlock(view, t, r, f.orch, f.counts, view.confirm.action, `need-${where}-${r.key}`) : null);
@@ -511,7 +512,7 @@ export function cardNotes(t, r, f, decisions = true) {
   return [
     r.away && note(`${f.parked ? "Parked" : "Closed"} ${ago(r.away.at)}${r.away.was ? ` · was: ${r.away.was}` : ""}`),
     // The Needs you box says so already when it shows.
-    !r.away && !f.need && f.orch === "gone" && r.phase !== "finished" && note("Orchestrator is gone: resume, park or close this run.", "blocked"),
+    !r.away && !f.need && f.orch === "gone" && r.phase !== "finished" && note(r.unstarted ? "Orchestrator stopped before it wrote the spec: discard this run and start it again from New run." : "Orchestrator is gone: resume, park or close this run.", "blocked"),
     !r.away && f.orch === "gone" && r.phase === "finished" && note("Orchestrator is gone, only a shell is left in its tab: resume it if the PR needs more work, or park or close the run."),
     r.waiting.length > 0 && note(`Waiting on an answer: ${r.waiting.join(", ")}`),
     r.unhandled > 0 && note(`${plural(r.unhandled, "relayed message")} not read yet`),

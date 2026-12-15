@@ -135,6 +135,7 @@ function readyItem(a, ctx, prs) {
 //   report {path}       opens the run's report
 //   close               the run's Close, with its confirm
 //   resume              the run's Resume, with its confirm
+//   discard             the run's Discard, with its confirm (a run that never got going)
 //   focus {address}     shows an agent's terminal (a dialog waits in it)
 // An item may carry `caveat`, one amber line under its own. An action may carry `quiet` (drawn as a text link, not a button), `primary` (it stands out, else only the box's first does) and `row` (the
 // PR it is about, when the box draws a row of buttons per PR).
@@ -155,6 +156,7 @@ function reasonItem(r, a, ctx) {
         actions: run?.terminal ? [{ kind: "focus", label: "Open the orchestrator", address: run.terminal }] : [] };
     }
     case "gone":
+      if (run?.unstarted) return { line: "Its orchestrator stopped before it wrote the spec, so there is nothing to resume: discard the run and start it again from New run", actions: [{ kind: "discard", label: "Discard" }] };
       return { line: "Its orchestrator is gone: resume it to carry on, or park or close the run", actions: [{ kind: "resume", label: "Resume" }] };
     case "idle-ask": {
       // The orchestrator ended its turn without question.md or a waiting status: what it waits on
