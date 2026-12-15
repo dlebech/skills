@@ -213,6 +213,7 @@ export function needButton(view, t, r, f, x, id, where, primary) {
     case "report": return pathLink(t, r, id, x.path, x.label);
     case "close": return actionButton(t, id, x.label, ACTION.close.tip, confirm("close"), primary);
     case "resume": return actionButton(t, id, x.label, ACTION.resume.tip, confirm("resume"), primary);
+    case "discard": return actionButton(t, id, x.label, ACTION.discard.tip, confirm("discard"), primary);
     case "proof": return actionButton(t, id, x.label, where === "pane" ? "Show every claim, the first worth a look unfolded" : "Open this run's pane with its claims unfolded", (cx) => {
       // Opening it is reading it: the box then says what to do next (needaction.js).
       markProofRead(r);
@@ -407,7 +408,7 @@ export function needLines(view, t, r, f, items, where, underQuestion = false, ta
   });
 }
 
-// A Close or Resume clicked in this need box, confirmed here rather than in the action row at
+// A Close, Resume or Discard clicked in this need box, confirmed here rather than in the action row at
 // the bottom, which a long pane may have scrolled away; null otherwise.
 export const boxConfirm = (view, t, r, f, where) => (view.confirm?.key === r.key && view.confirm.box === where && !view.busy?.[r.key]
   ? confirmBlock(view, t, r, f.orch, f.counts, view.confirm.action, `need-${where}-${r.key}`) : null);

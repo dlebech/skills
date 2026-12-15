@@ -75,6 +75,7 @@ for f in */*/orchestrator.json; do
     [ -e "$d/$x" ] && { printf "\036%s\037" "$d/$x"; head -c 60000 "$d/$x"; }
   done
   [ -e "$d/plan.md" ] && { printf "\036%s\037" "$d/plan.md"; head -n 1 "$d/plan.md"; }
+  [ -e "$d/spec.md" ] && printf "\036%s\037" "$d/spec.md"
   [ -e "$d/question.md" ] && { printf "\036%s\037" "$d/question.md"; head -c 4000 "$d/question.md"; }
   for m in "$d"/inbox/*.message; do
     [ -e "$m" ] && { printf "\036%s\037" "$m"; head -n 1 "$m"; }

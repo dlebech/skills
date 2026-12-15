@@ -79,6 +79,9 @@ const SCRIPT = [
   '  ls "$d/shared" 2>/dev/null | grep -iE "\\.md$" | head -200; printf \'\\037\'',
   // The user's "waiting on someone…" mark (tracking.js), capped.
   '  head -c 4000 "$d/waiting-on.json" 2>/dev/null; printf \'\\037\'',
+  // A "+" when spec.md is there: without it the orchestrator stopped before it drafted the spec,
+  // so a Resume has nothing to pick up (unstarted).
+  '  [ -e "$d/spec.md" ] && printf +; printf \'\\037\'',
   // The run's CPU and memory totals so far (resources.js adds each sample to them).
   '  head -c 1000000 "$d/.resources.json" 2>/dev/null',
   "done",
@@ -240,7 +243,7 @@ function parse(machine, stdout) {
 }
 
 function parseRun(machine, chunk) {
-  const [dir, orchFile, statusFile, plan, question, asked, parkedFile, closedFile, inbox, proofFile, proofNames, decidedFile, requests, acceptedFile, outdatedFile, reportNames, waitFile] = chunk.split(US);
+  const [dir, orchFile, statusFile, plan, question, asked, parkedFile, closedFile, inbox, proofFile, proofNames, decidedFile, requests, acceptedFile, outdatedFile, reportNames, waitFile, specFile] = chunk.split(US);
   const orch = json(orchFile) ?? {};
   const status = json(statusFile) ?? {};
   const tasks = tasksOf(plan);
@@ -329,6 +332,9 @@ function parseRun(machine, chunk) {
     reports: (reportNames ?? "").split("\n").map((f) => f.trim()).filter(Boolean),
     // The user's "waiting on someone…" mark (waiting-on.json), or null; tracking.js waitingOnOf reads it.
     waitOn: parseWait(waitFile),
+    // No spec.md: its orchestrator was stopped before it drafted the spec (section 1's step 3),
+    // as when the user closes a new run's tab at once. Nothing to resume; it can only be discarded.
+    unstarted: specFile !== undefined && specFile.trim() !== "+",
     // What every agent name of the run starts with after its role: impl-<prefix>-<task>.
     prefix: /^Prefix:\s*`?([\w-]+)/m.exec(plan ?? "")?.[1]?.toLowerCase() ?? null,
   };
@@ -1499,6 +1505,15 @@ export async function deleteRuns(runs, { cx = null } = {}) {
     }
   }));
   return failed;
+}
+
+// Discards a run that never got going (unstarted, its orchestrator gone): its run directory
+// goes, as deleteRun takes it, guards and all, but with no history line, since no work was done;
+// then its tab, if one is left, closes. Start the work again from New run.
+export async function discardRun(run) {
+  const tab = tabOf(run);
+  await deleteRun(run, { historyTried: true });
+  if (tab) command("tab.close", { id: tab, confirmed: true });
 }
 
 // Resumes the run with a new orchestrator of its kind, in the repository's space, or in a
