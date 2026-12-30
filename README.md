@@ -43,4 +43,6 @@ Run the `herdr-app` tests from an agent in a Herdr app tab, with the window open
 - `tests/herdr-app-captain/runs-live.sh` checks run directories, tab names, parked and closed runs and their resume, the integration worktree's space, the watcher and its `hc events` wake-up, and `--no-parent`, with plain programs in a throwaway space. It costs no model turns.
 - `tests/herdr-app-captain/runs-remote.sh` checks the captain's runs on another machine (`MACHINE`, default `local-ssh`): `runs.sh` listing them and saying when a machine cannot be read, `mark_run` and `post-message.sh` writing there, and the watcher, against a throwaway runs root on that machine. `--local` runs only the checks that need no other machine.
 
+`tests/herdr-app-orchestrator/agent-path.sh` checks that `agent-path.sh` finishes when run in a real terminal, with and without `setsid`, and still finds a program in a PATH folder only `~/.bashrc` adds. It needs `python3`, no Herdr, and costs no model turns.
+
 `tests/herdr-app-orchestrator/in-shell.sh` checks that `start-agent.sh` starts an agent through the user's interactive shell, which execs it: it sees a PATH folder only `~/.bashrc` adds, with a fake `hc`, a throwaway HOME and a stub agent. It needs no Herdr and costs no model turns.
